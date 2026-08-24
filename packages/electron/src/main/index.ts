@@ -10,6 +10,7 @@ import type {
 	HuzzahProjectState,
 	RegenerateHighlightingRequest,
 	RejectSynchronizationRequest,
+	RetryProposalHighlightingRequest,
 	StartSynchronizationRequest
 } from '../shared/desktop';
 import { ProjectService } from './project-service';
@@ -67,6 +68,13 @@ function isRejectSynchronizationRequest(value: unknown): value is RejectSynchron
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RejectSynchronizationRequest>;
 	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string';
+}
+
+function isRetryProposalHighlightingRequest(value: unknown): value is RetryProposalHighlightingRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<RetryProposalHighlightingRequest>;
+	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string' &&
+		typeof request.specificationPath === 'string';
 }
 
 function registerDesktopIpc(): void {
@@ -127,6 +135,13 @@ function registerDesktopIpc(): void {
 			throw new Error('A valid proposal rejection request is required.');
 		}
 		return projectService.rejectSynchronization(request.proposalId);
+	});
+	ipcMain.handle('project:retry-proposal-highlighting', (_event, request: unknown) => {
+		if (!repositoryService.root || !isRetryProposalHighlightingRequest(request) ||
+			request.repositoryPath !== repositoryService.root || !request.proposalId || !request.specificationPath) {
+			throw new Error('A valid proposal highlighting retry request is required.');
+		}
+		return projectService.retryProposalHighlighting(request.proposalId, request.specificationPath);
 	});
 	ipcMain.handle('project:get-generated-metadata', (_event, specificationPath: unknown) => {
 		if (typeof specificationPath !== 'string' || specificationPath.length === 0) {

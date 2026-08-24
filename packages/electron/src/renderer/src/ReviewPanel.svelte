@@ -10,11 +10,12 @@
 		| { type: 'file'; name: string; path: string; file: ProposalFileOperation };
 	type VisibleReviewTreeNode = ReviewTreeNode & { depth: number };
 
-	let { proposal, loading = false, onReject, onRetry }: {
+	let { proposal, loading = false, onReject, onRetry, onRetryHighlighting }: {
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
 		onRetry: () => void;
+		onRetryHighlighting: (specificationPath: string) => void;
 	} = $props();
 
 	let selectedId = $state('');
@@ -28,6 +29,8 @@
 	let readyProposal = $derived(proposal.status === 'ready' ? proposal : null);
 	let selected = $derived(readyProposal?.operations.find((file) => file.id === selectedId) ?? readyProposal?.operations[0] ?? null);
 	let sourceFiles = $derived(readyProposal?.operations.filter((file) => !file.generatedMetadata) ?? []);
+	let metadataFiles = $derived(readyProposal?.operations.filter((file) => file.generatedMetadata) ?? []);
+	let failedHighlighting = $derived(readyProposal?.highlighting.filter((result) => result.status === 'error') ?? []);
 	let additions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.additions, 0) ?? 0);
 	let deletions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.deletions, 0) ?? 0);
 	let reviewTree = $derived(buildReviewTree(readyProposal?.operations ?? []));
@@ -152,6 +155,12 @@
 
 		<div class="review-files-and-diff">
 			<nav class="affected-files" aria-label="Affected files">
+				{#if metadataFiles.length > 0}
+					<button class="metadata-summary" onclick={() => toggleReviewDirectory('.huzzah')}>
+						<span>GENERATED METADATA</span><strong>{metadataFiles.length} {metadataFiles.length === 1 ? 'FILE' : 'FILES'}</strong>
+						<small>+{metadataFiles.reduce((sum, file) => sum + file.additions, 0)} −{metadataFiles.reduce((sum, file) => sum + file.deletions, 0)}</small>
+					</button>
+				{/if}
 				<div class="file-operation-list">
 					{#each visibleReviewTree as node (node.path)}
 						<button
@@ -190,6 +199,7 @@
 		</div>
 
 		<div class="review-notes">
+			{#if failedHighlighting.length > 0}<details open><summary>HIGHLIGHTING <span>{failedHighlighting.length}</span></summary><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></details>{/if}
 			<details open><summary>ASSUMPTIONS <span>{proposal.assumptions.length}</span></summary><ul>{#each proposal.assumptions as assumption}<li>{assumption}</li>{/each}</ul></details>
 			<details open><summary>WARNINGS <span>{proposal.warnings.length}</span></summary><ul class="warnings">{#each proposal.warnings as warning}<li>{warning}</li>{/each}</ul></details>
 		</div>

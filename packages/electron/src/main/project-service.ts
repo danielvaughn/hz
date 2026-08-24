@@ -7,6 +7,7 @@ import type {
   HuzzahProjectState,
   GeneratedMetadataState,
   RegenerateHighlightingResult,
+	ReconciliationProposal,
   ReviewProposal,
   SpecificationChange,
   SyncSummary,
@@ -158,6 +159,10 @@ export class ProjectService {
 
   rejectSynchronization(proposalId: string): Promise<void> {
     return this.reconciliation.reject(this.requireRepository(), proposalId);
+  }
+
+  retryProposalHighlighting(proposalId: string, specificationPath: string): Promise<ReconciliationProposal> {
+    return this.reconciliation.retryHighlighting(this.requireRepository(), proposalId, specificationPath);
   }
 
   async getGeneratedMetadata(

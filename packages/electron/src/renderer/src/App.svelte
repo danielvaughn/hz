@@ -237,6 +237,24 @@
 		}
 	}
 
+	async function retryProposalHighlighting(specificationPath: string): Promise<void> {
+		const proposal = reviewProposal;
+		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
+		loadingReview = true;
+		projectActionError = '';
+		try {
+			reviewProposal = await window.desktop.retryProposalHighlighting({
+				repositoryPath: repository.path,
+				proposalId: proposal.id,
+				specificationPath
+			});
+		} catch (error) {
+			projectActionError = errorMessage(error);
+		} finally {
+			loadingReview = false;
+		}
+	}
+
 	function projectStatus(): string {
 		if (projectActionError) return projectActionError;
 		if (!projectState) return 'READING HUZZAH PROJECT';
@@ -608,7 +626,7 @@
 					</div>
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
-			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onRetry={() => void openReview()} />{/if}
+			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">

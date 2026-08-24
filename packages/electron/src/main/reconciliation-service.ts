@@ -31,13 +31,24 @@ import { Type } from 'typebox';
 import type {
 	InferenceModel,
 	InferenceUsage,
+	HighlightMark,
 	ProposalDiffLine,
 	ProposalFileOperation,
+	ProposalHighlighting,
 	ProposalOperationKind,
 	ProposedSourceMapping,
 	ReconciliationProposal,
+	SourceMapping,
 	SpecificationChange
 } from '../shared/desktop';
+import {
+	generatedArtifactPath,
+	loadGeneratedMetadata,
+	persistGeneratedArtifact,
+	persistGeneratedHighlighting,
+	validateGeneratedMappings
+} from './generated-metadata.ts';
+import { HighlightingService, type GeneratedHighlighting } from './highlighting-service.ts';
 
 const execFileAsync = promisify(execFile);
 const CONFIG_PATH = '.huzzah/config.json';
@@ -87,10 +98,21 @@ export interface ReconciliationRunner {
 	run(workspacePath: string, snapshot: ReconciliationSnapshot): Promise<ReconciliationRunResult>;
 }
 
+export interface ProposalHighlighter {
+	generate(text: string): Promise<GeneratedHighlighting>;
+}
+
 type ActiveProposal = {
 	repositoryPath: string;
 	root: string;
+	head: string;
+	baselinePath: string;
+	workspacePath: string;
+	reviewBasePath: string;
+	proposal: ReconciliationProposal;
 };
+
+type PreparedHighlighting = ProposalHighlighting & { marks?: HighlightMark[] };
 
 function sha256(value: Buffer | string): string {
 	return createHash('sha256').update(value).digest('hex');
@@ -149,6 +171,26 @@ function mapping(value: unknown): ProposedSourceMapping {
 	if (!isRecord(value) || typeof value.specificationPath !== 'string' || typeof value.sourcePath !== 'string' ||
 		!Array.isArray(value.source) || value.source.length === 0) {
 		throw new Error('The reconciler returned an invalid source mapping.');
+	}
+	if (Number.isInteger(value.specificationLine) && Number(value.specificationLine) >= 1 &&
+		value.source.every((entry) => isRecord(entry) && Number.isInteger(entry.fromLine) && Number(entry.fromLine) >= 1 &&
+			Number.isInteger(entry.toLine) && Number(entry.toLine) >= 1)) {
+		const specificationLine = Number(value.specificationLine);
+		return {
+			specificationPath: normalizePath(value.specificationPath),
+			sourcePath: normalizePath(value.sourcePath),
+			specification: {
+				from: { line: specificationLine, column: 0 },
+				to: { line: specificationLine, column: 0 }
+			},
+			source: value.source.map((entry) => {
+				const lineRange = entry as { fromLine: number; toLine: number };
+				return {
+					from: { line: lineRange.fromLine, column: 0 },
+					to: { line: lineRange.toLine, column: 0 }
+				};
+			})
+		};
 	}
 	return {
 		specificationPath: normalizePath(value.specificationPath),
@@ -278,8 +320,8 @@ Return only one valid JSON object with this exact shape. Do not include commenta
     {
       "specificationPath": "hz/example.hz",
       "sourcePath": "src/example.ts",
-      "specification": { "from": { "line": 1, "column": 0 }, "to": { "line": 1, "column": 10 } },
-      "source": [{ "from": { "line": 1, "column": 0 }, "to": { "line": 3, "column": 1 } }]
+      "specificationLine": 1,
+      "source": [{ "fromLine": 1, "toLine": 3 }]
     }
   ]
 }
@@ -291,7 +333,11 @@ Rules:
 - For create and modify, return the complete resulting text, not a patch.
 - A rename may include content only when the renamed file also changes.
 - Return an empty operations array when source is already consistent.
-- Include mappings for meaningful changed-spec lines, even when no source operation is needed.
+- Include mappings covering every non-empty changed-spec line, even when no source operation is needed.
+- Inspect existing artifacts beneath .huzzah/generated. If any source operation targets a file referenced by an unchanged specification's artifact, return a complete refreshed set of mappings for every non-empty line of that unchanged specification too.
+- Return one mapping entry per non-empty specification line using its 1-based line number.
+- Source ranges use inclusive, 1-based fromLine and toLine values and refer to the complete resulting source contents returned by this proposal.
+- Only return line numbers. Do not count or return columns; Huzzah derives columns from the resulting files.
 
 Captured synchronization input:
 ${JSON.stringify({
@@ -478,15 +524,18 @@ export class ReconciliationService {
 	private readonly runner: ReconciliationRunner;
 	private readonly temporaryParent: string;
 	private readonly gitExecutable: string;
+	private readonly highlighter: ProposalHighlighter;
 
 	constructor(
 		runner: ReconciliationRunner = new AgentReconciliationRunner(),
 		temporaryParent = tmpdir(),
-		gitExecutable = 'git'
+		gitExecutable = 'git',
+		highlighter: ProposalHighlighter = new HighlightingService()
 	) {
 		this.runner = runner;
 		this.temporaryParent = temporaryParent;
 		this.gitExecutable = gitExecutable;
+		this.highlighter = highlighter;
 	}
 
 	async createProposal(
@@ -505,29 +554,61 @@ export class ReconciliationService {
 		await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
 		try {
 			const snapshot = await this.captureSnapshot(repositoryPath, head, specDirectory, changes, baselinePath, workspacePath);
-			const generated = await this.runner.run(workspacePath, snapshot);
+			const highlightingPromise = this.generateHighlighting(workspacePath, changes);
+			const [generated, highlighting] = await Promise.all([
+				this.runner.run(workspacePath, snapshot),
+				highlightingPromise
+			]);
 			if (generation !== this.generation) throw new Error('Synchronization was cancelled.');
 			await this.applyOperations(repositoryPath, baselinePath, workspacePath, specDirectory, generated.operations);
-			this.validateMappings(generated.mappings, changes, specDirectory);
-			const operations = await Promise.all(generated.operations.map((operation, index) =>
-				this.deriveOperation(repositoryPath, head, reviewBasePath, baselinePath, workspacePath, operation, index)
+			const affectedSpecifications = await this.affectedSpecifications(
+				baselinePath,
+				workspacePath,
+				specDirectory,
+				changes,
+				generated.operations
+			);
+			const mappings = await this.validateAndGroupMappings(
+				workspacePath,
+				specDirectory,
+				generated.mappings,
+				affectedSpecifications
+			);
+			await this.writeProposalMetadata(baselinePath, workspacePath, mappings, highlighting);
+			await this.removeObsoleteArtifacts(workspacePath, changes);
+			const sourceOperations = await Promise.all(generated.operations.map((operation, index) =>
+				this.deriveOperation(repositoryPath, head, reviewBasePath, baselinePath, workspacePath, operation, index, false)
 			));
+			const metadataOperations = await this.deriveMetadataOperations(
+				repositoryPath,
+				head,
+				reviewBasePath,
+				baselinePath,
+				workspacePath,
+				[...affectedSpecifications, ...this.obsoleteSpecificationPaths(changes)],
+				sourceOperations.length
+			);
 			const id = randomUUID();
-			this.pending.delete(root);
-			this.active.set(id, { repositoryPath, root });
-			return {
+			const highlightWarnings = highlighting
+				.filter((result) => result.status === 'error')
+				.map((result) => `Highlighting failed for ${result.specificationPath}: ${result.message}`);
+			const proposal: ReconciliationProposal = {
 				status: 'ready',
 				id,
 				capturedHead: head,
 				summary: generated.summary,
 				assumptions: generated.assumptions,
-				warnings: generated.warnings,
+				warnings: [...generated.warnings, ...highlightWarnings],
 				model: generated.model,
-				usage: generated.usage,
+				usage: this.combinedUsage(generated.usage, highlighting),
 				commitMessage: this.commitMessage(generated.summary),
-				operations,
-				mappings: generated.mappings
+				operations: [...sourceOperations, ...metadataOperations],
+				mappings: generated.mappings,
+				highlighting: highlighting.map(({ marks: _marks, ...result }) => result)
 			};
+			this.pending.delete(root);
+			this.active.set(id, { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, proposal });
+			return proposal;
 		} catch (error) {
 			this.pending.delete(root);
 			await rm(root, { recursive: true, force: true });
@@ -540,6 +621,47 @@ export class ReconciliationService {
 		if (!proposal || proposal.repositoryPath !== repositoryPath) return;
 		this.active.delete(proposalId);
 		await rm(proposal.root, { recursive: true, force: true });
+	}
+
+	async retryHighlighting(repositoryPath: string, proposalId: string, specificationPath: string): Promise<ReconciliationProposal> {
+		const active = this.active.get(proposalId);
+		if (!active || active.repositoryPath !== repositoryPath) throw new Error('The reconciliation proposal is no longer available.');
+		const status = active.proposal.highlighting.find((result) => result.specificationPath === specificationPath);
+		if (!status || status.status !== 'error') throw new Error('That specification does not have failed proposal highlighting.');
+		const text = new TextDecoder('utf-8', { fatal: true }).decode(
+			await readFile(resolveInside(active.workspacePath, specificationPath))
+		);
+		const generated = await this.highlighter.generate(text);
+		await persistGeneratedHighlighting(active.workspacePath, specificationPath, generated.marks);
+		const artifactPath = generatedArtifactPath(specificationPath);
+		const retained = active.proposal.operations.filter((operation) => operation.path !== artifactPath);
+		const refreshed = await this.deriveMetadataOperations(
+			active.repositoryPath,
+			active.head,
+			active.reviewBasePath,
+			active.baselinePath,
+			active.workspacePath,
+			[specificationPath],
+			retained.length
+		);
+		active.proposal = {
+			...active.proposal,
+			warnings: active.proposal.warnings.filter((warning) => !warning.startsWith(`Highlighting failed for ${specificationPath}:`)),
+			usage: this.combinedUsage(active.proposal.usage, [{
+				specificationPath,
+				status: 'complete',
+				model: generated.model,
+				usage: generated.usage
+			}]),
+			operations: [...retained, ...refreshed],
+			highlighting: active.proposal.highlighting.map((result) => result.specificationPath === specificationPath ? ({
+				specificationPath,
+				status: 'complete',
+				model: generated.model,
+				usage: generated.usage
+			}) : result)
+		};
+		return active.proposal;
 	}
 
 	async rejectAll(): Promise<void> {
@@ -672,17 +794,186 @@ export class ReconciliationService {
 		}
 	}
 
-	private validateMappings(mappings: ProposedSourceMapping[], changes: SpecificationChange[], specDirectory: string): void {
-		const changed = new Set(changes.flatMap((change) => change.kind === 'renamed' ? [change.path] : change.kind === 'deleted' ? [] : [change.path]));
+	private currentSpecificationPaths(changes: SpecificationChange[]): string[] {
+		return changes.flatMap((change) => change.kind === 'deleted' ? [] : [change.path]);
+	}
+
+	private obsoleteSpecificationPaths(changes: SpecificationChange[]): string[] {
+		return changes.flatMap((change) => change.kind === 'deleted' ? [change.path] : change.kind === 'renamed' ? [change.oldPath] : []);
+	}
+
+	private async generateHighlighting(workspacePath: string, changes: SpecificationChange[]): Promise<PreparedHighlighting[]> {
+		return Promise.all(this.currentSpecificationPaths(changes).map(async (specificationPath): Promise<PreparedHighlighting> => {
+			try {
+				const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(resolveInside(workspacePath, specificationPath)));
+				const generated = await this.highlighter.generate(text);
+				return { specificationPath, status: 'complete', model: generated.model, usage: generated.usage, marks: generated.marks };
+			} catch (error) {
+				return { specificationPath, status: 'error', message: error instanceof Error ? error.message : 'Highlighting failed.' };
+			}
+		}));
+	}
+
+	private async listSpecifications(workspacePath: string, specDirectory: string): Promise<string[]> {
+		const root = resolveInside(workspacePath, specDirectory);
+		const found: string[] = [];
+		async function visit(directory: string): Promise<void> {
+			for (const entry of await readdir(directory, { withFileTypes: true })) {
+				if (entry.isSymbolicLink()) continue;
+				const path = join(directory, entry.name);
+				if (entry.isDirectory()) await visit(path);
+				else if (entry.isFile() && entry.name.toLowerCase().endsWith('.hz')) found.push(portablePath(relative(workspacePath, path)));
+			}
+		}
+		await visit(root);
+		return found.sort();
+	}
+
+	private async affectedSpecifications(
+		baselinePath: string,
+		workspacePath: string,
+		specDirectory: string,
+		changes: SpecificationChange[],
+		operations: ModelFileOperation[]
+	): Promise<Set<string>> {
+		const changed = new Set(this.currentSpecificationPaths(changes));
+		const affectedSourcePaths = new Set(operations.flatMap((operation) =>
+			operation.kind === 'rename' ? [operation.oldPath!, operation.path] : [operation.path]
+		));
+		const affected = new Set(changed);
+		for (const specificationPath of await this.listSpecifications(workspacePath, specDirectory)) {
+			if (changed.has(specificationPath)) continue;
+			const metadata = await loadGeneratedMetadata(baselinePath, specificationPath);
+			if (metadata.sourceMaps.some((sourceMap) => affectedSourcePaths.has(sourceMap.path))) affected.add(specificationPath);
+		}
+		return affected;
+	}
+
+	private async validateAndGroupMappings(
+		workspacePath: string,
+		specDirectory: string,
+		mappings: ProposedSourceMapping[],
+		affectedSpecifications: Set<string>
+	): Promise<Map<string, Array<{ path: string; mappings: SourceMapping[] }>>> {
+		const grouped = new Map<string, Map<string, SourceMapping[]>>();
 		for (const entry of mappings) {
 			if (!entry.specificationPath.startsWith(`${specDirectory}/`) || !entry.specificationPath.endsWith('.hz')) {
 				throw new Error('The reconciler mapped a path outside the specification directory.');
 			}
-			if (!changed.has(entry.specificationPath)) {
-				throw new Error('The reconciler returned a mapping for an unchanged specification.');
+			if (!affectedSpecifications.has(entry.specificationPath)) {
+				throw new Error(`The reconciler returned a mapping for unaffected specification ${entry.specificationPath}.`);
 			}
 			this.assertAllowedPath(entry.sourcePath, specDirectory);
+			const specificationText = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(workspacePath, entry.specificationPath))
+			);
+			const sourceText = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(workspacePath, entry.sourcePath))
+			);
+			entry.specification = this.wholeLineRange(entry.specification, specificationText);
+			entry.source = entry.source.map((sourceRange) => this.wholeLineRange(sourceRange, sourceText));
+			const mapping = { specification: entry.specification, source: entry.source };
+			validateGeneratedMappings(specificationText, sourceText, [mapping]);
+			let sources = grouped.get(entry.specificationPath);
+			if (!sources) grouped.set(entry.specificationPath, sources = new Map());
+			const sourceMappings = sources.get(entry.sourcePath) ?? [];
+			sourceMappings.push(mapping);
+			sources.set(entry.sourcePath, sourceMappings);
 		}
+
+		const result = new Map<string, Array<{ path: string; mappings: SourceMapping[] }>>();
+		for (const specificationPath of affectedSpecifications) {
+			const specificationText = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(workspacePath, specificationPath))
+			);
+			const sourceMaps = [...(grouped.get(specificationPath) ?? new Map()).entries()]
+				.map(([path, sourceMappings]) => ({ path, mappings: sourceMappings }));
+			const allMappings = sourceMaps.flatMap((sourceMap) => sourceMap.mappings);
+			for (const [index, line] of specificationText.replace(/\r\n?/g, '\n').split('\n').entries()) {
+				if (!line.trim()) continue;
+				const lineNumber = index + 1;
+				if (!allMappings.some((mapping) => mapping.specification.from.line <= lineNumber && mapping.specification.to.line >= lineNumber)) {
+					throw new Error(`The reconciler did not map meaningful line ${lineNumber} of ${specificationPath}.`);
+				}
+			}
+			result.set(specificationPath, sourceMaps);
+		}
+		return result;
+	}
+
+	private wholeLineRange(range: SourceMapping['specification'], text: string): SourceMapping['specification'] {
+		const contentLines = text.replace(/\r\n?/g, '\n').split('\n');
+		const requestedFrom = Math.min(range.from.line, range.to.line);
+		const requestedTo = Math.max(range.from.line, range.to.line);
+		const fromLine = Math.max(1, Math.min(requestedFrom, contentLines.length));
+		const toLine = Math.max(1, Math.min(requestedTo, contentLines.length));
+		return {
+			from: { line: fromLine, column: 0 },
+			to: { line: toLine, column: contentLines[toLine - 1]?.length ?? 0 }
+		};
+	}
+
+	private async writeProposalMetadata(
+		baselinePath: string,
+		workspacePath: string,
+		mappings: Map<string, Array<{ path: string; mappings: SourceMapping[] }>>,
+		highlighting: PreparedHighlighting[]
+	): Promise<void> {
+		for (const [specificationPath, sourceMaps] of mappings) {
+			const generated = highlighting.find((result) => result.specificationPath === specificationPath);
+			const existing = generated ? undefined : await loadGeneratedMetadata(baselinePath, specificationPath);
+			const marks = generated?.status === 'complete' ? generated.marks :
+				existing?.highlighting.status === 'current' ? existing.highlighting.marks : undefined;
+			await persistGeneratedArtifact(workspacePath, specificationPath, sourceMaps, marks);
+		}
+	}
+
+	private async removeObsoleteArtifacts(workspacePath: string, changes: SpecificationChange[]): Promise<void> {
+		for (const specificationPath of this.obsoleteSpecificationPaths(changes)) {
+			const target = resolveInside(workspacePath, generatedArtifactPath(specificationPath));
+			try { await unlink(target); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+		}
+	}
+
+	private async deriveMetadataOperations(
+		repositoryPath: string,
+		head: string,
+		reviewBasePath: string,
+		baselinePath: string,
+		workspacePath: string,
+		specificationPaths: string[],
+		startIndex: number
+	): Promise<ProposalFileOperation[]> {
+		const operations: ProposalFileOperation[] = [];
+		for (const specificationPath of new Set(specificationPaths)) {
+			const path = generatedArtifactPath(specificationPath);
+			const before = resolveInside(baselinePath, path);
+			const after = resolveInside(workspacePath, path);
+			const beforeExists = await this.exists(before);
+			const afterExists = await this.exists(after);
+			if (!beforeExists && !afterExists) continue;
+			if (beforeExists && afterExists && (await readFile(before)).equals(await readFile(after))) continue;
+			const operation: ModelFileOperation = afterExists
+				? { kind: beforeExists ? 'modify' : 'create', path }
+				: { kind: 'delete', path };
+			operations.push(await this.deriveOperation(
+				repositoryPath, head, reviewBasePath, baselinePath, workspacePath,
+				operation, startIndex + operations.length, true
+			));
+		}
+		return operations;
+	}
+
+	private combinedUsage(base: InferenceUsage, highlighting: ProposalHighlighting[]): InferenceUsage {
+		return highlighting.reduce((total, result) => result.usage ? ({
+			tokens: {
+				total: total.tokens.total + result.usage.tokens.total,
+				input: total.tokens.input + result.usage.tokens.input,
+				output: total.tokens.output + result.usage.tokens.output
+			},
+			estimatedCostUsd: total.estimatedCostUsd + result.usage.estimatedCostUsd
+		}) : total, structuredClone(base));
 	}
 
 	private async deriveOperation(
@@ -692,7 +983,8 @@ export class ReconciliationService {
 		baselinePath: string,
 		workspacePath: string,
 		operation: ModelFileOperation,
-		index: number
+		index: number,
+		generatedMetadata: boolean
 	): Promise<ProposalFileOperation> {
 		const oldPath = operation.kind === 'rename' ? operation.oldPath : operation.kind === 'create' ? undefined : operation.path;
 		const newPath = operation.kind === 'delete' ? undefined : operation.path;
@@ -707,7 +999,7 @@ export class ReconciliationService {
 			kind: operation.kind,
 			path: operation.path,
 			oldPath: operation.oldPath,
-			generatedMetadata: false,
+			generatedMetadata,
 			binary,
 			additions: diff.filter((line) => line.kind === 'addition').length,
 			deletions: diff.filter((line) => line.kind === 'deletion').length,

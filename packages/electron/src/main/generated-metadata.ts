@@ -7,6 +7,7 @@ import {
 	HIGHLIGHT_CATEGORIES,
 	HIGHLIGHT_TAXONOMY_VERSION,
 	type GeneratedMetadataState,
+	type GeneratedArtifact,
 	type HighlightMark,
 	type SourceMapping,
 	type SourcePosition,
@@ -124,6 +125,16 @@ function validMappings(value: unknown, specificationText: string, sourceText: st
 		mapping.source.every((range) => validRange(range, sourceLines)));
 }
 
+export function validateGeneratedMappings(
+	specificationText: string,
+	sourceText: string,
+	mappings: SourceMapping[]
+): void {
+	if (!validMappings(mappings, specificationText, sourceText)) {
+		throw new Error('Generated source-map ranges are invalid for the resulting files.');
+	}
+}
+
 function unavailableState(specificationPath: string, artifactPath: string, status: 'missing' | 'invalid', message?: string): GeneratedMetadataState {
 	return {
 		specificationPath,
@@ -173,6 +184,61 @@ async function ensureRepositoryDirectory(repositoryRoot: string, path: string): 
 		directory = canonicalNext;
 	}
 	return directory;
+}
+
+async function writeGeneratedArtifact(repositoryRoot: string, artifactPath: string, artifact: GeneratedArtifact): Promise<void> {
+	const lexicalTarget = repositoryPath(repositoryRoot, artifactPath);
+	if (!lexicalTarget) throw new Error('The generated artifact path is unsafe.');
+	const parent = await ensureRepositoryDirectory(repositoryRoot, relative(repositoryRoot, dirname(lexicalTarget)));
+	const target = resolve(parent, basename(lexicalTarget));
+	const temporary = `${target}.${randomUUID()}.tmp`;
+	try {
+		await writeFile(temporary, `${JSON.stringify(artifact, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+		await rename(temporary, target);
+	} catch (error) {
+		try { await unlink(temporary); } catch { /* best effort */ }
+		throw error;
+	}
+}
+
+export async function persistGeneratedArtifact(
+	repositoryRoot: string,
+	specificationPath: string,
+	sourceMaps: Array<{ path: string; mappings: SourceMapping[] }>,
+	marks?: HighlightMark[]
+): Promise<GeneratedMetadataState> {
+	const artifactPath = generatedArtifactPath(specificationPath);
+	const specification = await readRepositoryText(repositoryRoot, specificationPath);
+	if (specification.status !== 'ready') throw new Error('The specification could not be read safely.');
+	if (marks && validHighlightMarks(specification.text, marks).length !== marks.length) {
+		throw new Error('Generated highlighting does not match the current specification.');
+	}
+	const specificationHash = hashGeneratedText(specification.text);
+	const seen = new Set<string>();
+	const validated = [] as GeneratedArtifact['sourceMaps'];
+	for (const entry of sourceMaps) {
+		if (pathError(entry.path) || entry.path.startsWith('.git/') || entry.path.startsWith('.huzzah/generated/') || seen.has(entry.path)) {
+			throw new Error(`Generated source-map path is unsafe or duplicated: ${entry.path}.`);
+		}
+		seen.add(entry.path);
+		const source = await readRepositoryText(repositoryRoot, entry.path);
+		if (source.status !== 'ready') throw new Error(`Mapped source file could not be read safely: ${entry.path}.`);
+		validateGeneratedMappings(specification.text, source.text, entry.mappings);
+		validated.push({
+			path: entry.path,
+			hash: hashGeneratedText(source.text),
+			specificationHash,
+			mappings: entry.mappings
+		});
+	}
+	const artifact: GeneratedArtifact = {
+		version: GENERATED_ARTIFACT_VERSION,
+		specification: { path: specificationPath, hash: specificationHash },
+		...(marks ? { highlighting: { taxonomyVersion: HIGHLIGHT_TAXONOMY_VERSION, marks } } : {}),
+		sourceMaps: validated
+	};
+	await writeGeneratedArtifact(repositoryRoot, artifactPath, artifact);
+	return loadGeneratedMetadata(repositoryRoot, specificationPath);
 }
 
 export async function loadGeneratedMetadata(repositoryRoot: string, specificationPath: string): Promise<GeneratedMetadataState> {
@@ -266,7 +332,7 @@ export async function persistGeneratedHighlighting(
 		throw new Error('Generated highlighting does not match the current specification.');
 	}
 
-	let sourceMaps: unknown[] = [];
+	let sourceMaps: GeneratedArtifact['sourceMaps'] = [];
 	const existing = await readRepositoryText(repositoryRoot, artifactPath);
 	if (existing.status === 'ready') {
 		let artifact: unknown;
@@ -279,7 +345,7 @@ export async function persistGeneratedHighlighting(
 		const previousSpecificationHash = artifact.specification.hash;
 		sourceMaps = artifact.sourceMaps.map((entry) => isRecord(entry) && entry.specificationHash === undefined
 			? { ...entry, specificationHash: previousSpecificationHash }
-			: entry);
+			: entry) as GeneratedArtifact['sourceMaps'];
 	} else if (existing.status === 'invalid') {
 		throw new Error('The existing generated artifact could not be read safely.');
 	}
@@ -290,17 +356,6 @@ export async function persistGeneratedHighlighting(
 		highlighting: { taxonomyVersion: HIGHLIGHT_TAXONOMY_VERSION, marks },
 		sourceMaps
 	};
-	const lexicalTarget = repositoryPath(repositoryRoot, artifactPath);
-	if (!lexicalTarget) throw new Error('The generated artifact path is unsafe.');
-	const parent = await ensureRepositoryDirectory(repositoryRoot, relative(repositoryRoot, dirname(lexicalTarget)));
-	const target = resolve(parent, basename(lexicalTarget));
-	const temporary = `${target}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(temporary, `${JSON.stringify(artifact, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
-		await rename(temporary, target);
-	} catch (error) {
-		try { await unlink(temporary); } catch { /* best effort */ }
-		throw error;
-	}
+	await writeGeneratedArtifact(repositoryRoot, artifactPath, artifact);
 	return loadGeneratedMetadata(repositoryRoot, specificationPath);
 }

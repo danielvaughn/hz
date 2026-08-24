@@ -121,6 +121,14 @@ export type ProposedSourceMapping = {
   source: SourceRange[];
 };
 
+export type ProposalHighlighting = {
+  specificationPath: string;
+  status: "complete" | "error";
+  message?: string;
+  model?: InferenceModel;
+  usage?: InferenceUsage;
+};
+
 export type ReconciliationProposal = {
   status: "ready";
   id: string;
@@ -133,6 +141,7 @@ export type ReconciliationProposal = {
   commitMessage: string;
   operations: ProposalFileOperation[];
   mappings: ProposedSourceMapping[];
+  highlighting: ProposalHighlighting[];
 };
 
 export type ReconciliationProposalError = {
@@ -247,6 +256,12 @@ export type RejectSynchronizationRequest = {
   proposalId: string;
 };
 
+export type RetryProposalHighlightingRequest = {
+  repositoryPath: string;
+  proposalId: string;
+  specificationPath: string;
+};
+
 export type DesktopApi = Readonly<{
   platform: string;
   getRepositoryState: () => Promise<RepositoryState>;
@@ -270,6 +285,9 @@ export type DesktopApi = Readonly<{
   rejectSynchronization: (
     request: RejectSynchronizationRequest,
   ) => Promise<void>;
+  retryProposalHighlighting: (
+    request: RetryProposalHighlightingRequest,
+  ) => Promise<ReconciliationProposal>;
   getGeneratedMetadata: (
     specificationPath: string,
   ) => Promise<GeneratedMetadataState>;

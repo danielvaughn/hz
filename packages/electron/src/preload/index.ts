@@ -27,6 +27,8 @@ const desktop: DesktopApi = Object.freeze({
     ipcRenderer.invoke("project:start-synchronization", request),
   rejectSynchronization: (request) =>
     ipcRenderer.invoke("project:reject-synchronization", request),
+  retryProposalHighlighting: (request) =>
+    ipcRenderer.invoke("project:retry-proposal-highlighting", request),
   getGeneratedMetadata: (specificationPath) =>
     ipcRenderer.invoke("project:get-generated-metadata", specificationPath),
   regenerateHighlighting: (request) =>

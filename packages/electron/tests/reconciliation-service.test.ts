@@ -18,6 +18,16 @@ import {
 const execFileAsync = promisify(execFile);
 const model = { provider: 'test', id: 'deterministic' };
 const usage = { tokens: { total: 10, input: 7, output: 3 }, estimatedCostUsd: 0 };
+const highlighter = {
+	async generate(text: string) {
+		const highlighted = text.endsWith('\n') ? text.slice(0, -1) : text;
+		return {
+			marks: highlighted ? [{ from: 0, to: highlighted.length, category: 'action' as const, text: highlighted }] : [],
+			model,
+			usage: { tokens: { total: 0, input: 0, output: 0 }, estimatedCostUsd: 0 }
+		};
+	}
+};
 
 class StubRunner implements ReconciliationRunner {
 	snapshot: ReconciliationSnapshot | null = null;
@@ -97,7 +107,7 @@ test('builds every operation in isolation from the current worktree baseline', a
 	const fixture = await repositoryFixture();
 	try {
 		const runner = new StubRunner(readyResult());
-		const service = new ReconciliationService(runner, fixture.proposals);
+		const service = new ReconciliationService(runner, fixture.proposals, 'git', highlighter);
 		const statusBefore = await git(fixture.repository, 'status', '--short');
 		const proposal = await service.createProposal(
 			fixture.repository,
@@ -106,7 +116,8 @@ test('builds every operation in isolation from the current worktree baseline', a
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 
-		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete']);
+		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'create']);
+		assert.equal(proposal.operations.at(-1)?.generatedMetadata, true);
 		assert.ok(proposal.operations.every((operation) => operation.binary || operation.diff.length > 0 || operation.kind === 'rename'));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'deletion' && line.text.includes('original')));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'addition' && line.text.includes('manual-and-synced')));
@@ -136,7 +147,7 @@ test('rejects protected and ignored model operations without touching the reposi
 			{ kind: 'create' as const, path: 'ignored.txt', content: 'secret\n' }
 		]) {
 			const result = { ...readyResult(), operations: [operation] };
-			const service = new ReconciliationService(new StubRunner(result), fixture.proposals);
+			const service = new ReconciliationService(new StubRunner(result), fixture.proposals, 'git', highlighter);
 			await assert.rejects(
 				service.createProposal(fixture.repository, fixture.head, 'hz', [{ kind: 'modified', path: 'hz/change.hz' }]),
 				/protected path|ignored path/
@@ -153,7 +164,7 @@ test('rejects protected and ignored model operations without touching the reposi
 test('cleans the isolated snapshot when reconciliation fails', async () => {
 	const fixture = await repositoryFixture();
 	try {
-		const service = new ReconciliationService(new StubRunner(new Error('model failed')), fixture.proposals);
+		const service = new ReconciliationService(new StubRunner(new Error('model failed')), fixture.proposals, 'git', highlighter);
 		await assert.rejects(
 			service.createProposal(fixture.repository, fixture.head, 'hz', [{ kind: 'modified', path: 'hz/change.hz' }]),
 			/model failed/
@@ -177,7 +188,7 @@ test('rejectAll cancels an in-flight proposal and removes its workspace', async 
 		}
 	};
 	try {
-		const service = new ReconciliationService(runner, fixture.proposals);
+		const service = new ReconciliationService(runner, fixture.proposals, 'git', highlighter);
 		const pending = service.createProposal(
 			fixture.repository,
 			fixture.head,
