@@ -1352,6 +1352,10 @@ body.review-resizing { cursor: col-resize; user-select: none; }
 .review-tree-row:hover { background: rgba(255, 255, 255, 0.025); }
 .review-tree-row.active { background: rgba(255, 255, 255, 0.083); }
 .review-tree-row strong { overflow: hidden; color: #c5c3bc; font: 550 11px/1 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.review-tree-row .operation-kind { margin-left: auto; color: #777970; font: 700 7px/1 var(--font-mono); letter-spacing: .08em; }
+.review-tree-row .operation-kind.create { color: #78986f; }
+.review-tree-row .operation-kind.delete { color: #ad746b; }
+.review-tree-row .operation-kind.rename { color: #7999aa; }
 .review-tree-row.directory strong { color: #a3a49c; font-weight: 600; }
 .review-tree-chevron {
   width: 10px;

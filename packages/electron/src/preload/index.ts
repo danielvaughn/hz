@@ -23,8 +23,10 @@ const desktop: DesktopApi = Object.freeze({
   initializeProject: () => ipcRenderer.invoke("project:initialize"),
   refreshProjectState: () => ipcRenderer.invoke("project:refresh"),
   getSyncSummary: () => ipcRenderer.invoke("project:get-sync-summary"),
-  getReviewFixture: (fixture) =>
-    ipcRenderer.invoke("project:get-review-fixture", fixture),
+  startSynchronization: (request) =>
+    ipcRenderer.invoke("project:start-synchronization", request),
+  rejectSynchronization: (request) =>
+    ipcRenderer.invoke("project:reject-synchronization", request),
   getGeneratedMetadata: (specificationPath) =>
     ipcRenderer.invoke("project:get-generated-metadata", specificationPath),
   regenerateHighlighting: (request) =>

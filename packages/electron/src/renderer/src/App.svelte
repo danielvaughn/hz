@@ -9,7 +9,6 @@
 		RepositoryChange,
 		RepositoryState,
 		RepositoryTreeNode,
-		ReviewFixtureName,
 		ReviewProposal
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
@@ -207,8 +206,8 @@
 		}
 	}
 
-	async function openReview(fixture: ReviewFixtureName = 'comprehensive'): Promise<void> {
-		if (!canSync || loadingReview) return;
+	async function openReview(): Promise<void> {
+		if (!repository || !canSync || loadingReview) return;
 		if (tabs.some((tab) => tab.dirty || tab.saving || tab.conflict !== undefined)) {
 			projectActionError = 'Save or resolve all open file changes before reviewing synchronization.';
 			return;
@@ -216,7 +215,7 @@
 		loadingReview = true;
 		projectActionError = '';
 		try {
-			reviewProposal = await window.desktop.getReviewFixture(fixture);
+			reviewProposal = await window.desktop.startSynchronization({ repositoryPath: repository.path });
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
@@ -224,8 +223,18 @@
 		}
 	}
 
-	function rejectReview(): void {
-		reviewProposal = null;
+	async function rejectReview(): Promise<void> {
+		const proposal = reviewProposal;
+		if (!repository || !proposal || proposal.status !== 'ready') {
+			reviewProposal = null;
+			return;
+		}
+		try {
+			await window.desktop.rejectSynchronization({ repositoryPath: repository.path, proposalId: proposal.id });
+			reviewProposal = null;
+		} catch (error) {
+			projectActionError = errorMessage(error);
+		}
 	}
 
 	function projectStatus(): string {
@@ -505,7 +514,7 @@
 				event.preventDefault(); commandPaletteOpen = true; fileMenu = null; return;
 			}
 			if (event.key === 'Escape' && newFileOpen) { newFileOpen = false; return; }
-			if (event.key === 'Escape' && reviewProposal) { reviewProposal = null; return; }
+			if (event.key === 'Escape' && reviewProposal) { void rejectReview(); return; }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void chooseRepository(); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && activePath) { event.preventDefault(); void saveTab(activePath); }
@@ -599,7 +608,7 @@
 					</div>
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
-			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={rejectReview} onFixtureChange={(fixture) => void openReview(fixture)} />{/if}
+			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onRetry={() => void openReview()} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">

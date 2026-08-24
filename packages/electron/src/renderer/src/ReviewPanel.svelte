@@ -2,7 +2,6 @@
 	import { onDestroy } from 'svelte';
 	import type {
 		ProposalFileOperation,
-		ReviewFixtureName,
 		ReviewProposal
 	} from '../../shared/desktop';
 
@@ -11,11 +10,11 @@
 		| { type: 'file'; name: string; path: string; file: ProposalFileOperation };
 	type VisibleReviewTreeNode = ReviewTreeNode & { depth: number };
 
-	let { proposal, loading = false, onReject, onFixtureChange }: {
+	let { proposal, loading = false, onReject, onRetry }: {
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
-		onFixtureChange: (fixture: ReviewFixtureName) => void;
+		onRetry: () => void;
 	} = $props();
 
 	let selectedId = $state('');
@@ -135,7 +134,7 @@
 	<button class="review-resize" aria-label="Resize review panel" title="Drag to resize" onpointerdown={beginResize}><span></span></button>
 
 	{#if loading}
-		<div class="review-loading" aria-live="polite"><span></span><strong>PREPARING FIXTURE</strong><small>Assembling a deterministic proposal…</small></div>
+		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Preparing an isolated proposal…</small></div>
 	{:else if proposal.status === 'error'}
 		<div class="review-error" role="alert">
 			<span class="error-code">PROPOSAL / INVALID</span>
@@ -143,7 +142,7 @@
 			<h3>{proposal.title}</h3>
 			<p>{proposal.message}</p>
 			<small>HEAD {proposal.capturedHead.slice(0, 10)} · LIVE REPOSITORY UNCHANGED</small>
-			{#if proposal.retryable}<button onclick={() => onFixtureChange('comprehensive')}>LOAD VALID FIXTURE</button>{/if}
+			{#if proposal.retryable}<button onclick={onRetry}>TRY AGAIN</button>{/if}
 		</div>
 	{:else}
 		<header class="review-panel-title">
@@ -163,7 +162,7 @@
 							onclick={() => node.type === 'directory' ? toggleReviewDirectory(node.path) : selectedId = node.file.id}
 						>
 							{#if node.type === 'directory'}<span class:expanded={expandedReviewPaths.has(node.path)} class="review-tree-chevron">›</span><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="review-tree-indent"></span><span class="file-icon" aria-hidden="true"></span>{/if}
-							<strong>{node.name}</strong>
+							<strong>{node.name}</strong>{#if node.type === 'file'}<small class={`operation-kind ${node.file.kind}`}>{node.file.kind.toUpperCase()}</small>{/if}
 						</button>
 					{/each}
 				</div>
@@ -177,12 +176,14 @@
 					</header>
 					{#if selected.binary}
 						<div class="binary-diff"><span>01</span><strong>Binary file</strong><p>A complete text diff is unavailable. The path and operation are included in the reviewed proposal.</p></div>
-					{:else}
+					{:else if selected.diff.length > 0}
 						<div class="diff-lines" role="textbox" aria-readonly="true" aria-multiline="true" tabindex="0" aria-label={`Complete diff for ${selected.path}`} onkeydown={navigateDiff}>
 							{#each selected.diff as line}
 								{#if line.kind !== 'header'}<div class={`diff-line ${line.kind}`}><span>{line.oldLine ?? ''}</span><span>{line.newLine ?? ''}</span><code>{line.text}</code></div>{/if}
 							{/each}
 						</div>
+					{:else}
+						<div class="binary-diff"><strong>No textual changes</strong><p>This operation changes the path without changing file contents.</p></div>
 					{/if}
 				{/if}
 			</section>
@@ -200,7 +201,7 @@
 				<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
 			</div>
 			<div class="commit-actions"><button class="reject" onclick={onReject}>REJECT</button><button class="approve" disabled title="Approval is enabled in Milestone 9">APPROVE &amp; COMMIT</button></div>
-			<small>FIXTURE MODE · APPROVAL REMAINS DISABLED IN MILESTONE 6</small>
+			<small>ISOLATED PROPOSAL · LIVE REPOSITORY UNCHANGED · APPROVAL ENABLES IN MILESTONE 9</small>
 		</footer>
 	{/if}
 </aside>

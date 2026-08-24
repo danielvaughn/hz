@@ -54,3 +54,9 @@ Artifacts mirror the full repository-relative specification path beneath `.huzza
 ```
 
 Hashes use UTF-8 text after normalizing CRLF and bare CR line endings to LF. Highlighting is usable only while the specification hash matches. Each source-map target is usable only while both its specification and source hashes match. Unknown artifact versions, unsafe paths, invalid hashes, malformed marks, and invalid ranges are rejected rather than exposed to the renderer.
+
+## Isolated synchronization proposals
+
+Sync captures the current Git `HEAD`, Huzzah configuration, changed-specification diffs, and hashes for every non-ignored repository file. Huzzah copies that working-tree baseline into a temporary workspace without `.git` or ignored files, then gives the reconciliation agent read/search-only access to the copy.
+
+The agent returns structured source-file operations and source mappings. Huzzah validates protected and ignored paths, applies the operations only inside the temporary workspace, and derives review diffs from the resulting files. Reject, repository close, failure, and cancellation remove the temporary proposal without writing to the live repository. Applying or committing a proposal remains disabled until the approval transaction milestone.

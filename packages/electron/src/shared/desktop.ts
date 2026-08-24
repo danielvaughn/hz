@@ -88,12 +88,6 @@ export type SyncSummary = {
   changes: SpecificationChange[];
 };
 
-export const REVIEW_FIXTURE_NAMES = [
-  "comprehensive",
-  "large-diff",
-  "error",
-] as const;
-export type ReviewFixtureName = (typeof REVIEW_FIXTURE_NAMES)[number];
 export type ProposalOperationKind = "create" | "modify" | "rename" | "delete";
 export type ProposalDiffLineKind =
   | "header"
@@ -120,10 +114,16 @@ export type ProposalFileOperation = {
   diff: ProposalDiffLine[];
 };
 
+export type ProposedSourceMapping = {
+  specificationPath: string;
+  sourcePath: string;
+  specification: SourceRange;
+  source: SourceRange[];
+};
+
 export type ReconciliationProposal = {
   status: "ready";
   id: string;
-  fixture: ReviewFixtureName;
   capturedHead: string;
   summary: string;
   assumptions: string[];
@@ -132,11 +132,11 @@ export type ReconciliationProposal = {
   usage: InferenceUsage;
   commitMessage: string;
   operations: ProposalFileOperation[];
+  mappings: ProposedSourceMapping[];
 };
 
 export type ReconciliationProposalError = {
   status: "error";
-  fixture: ReviewFixtureName;
   capturedHead: string;
   title: string;
   message: string;
@@ -238,6 +238,15 @@ export type RegenerateHighlightingResult = {
   usage: InferenceUsage;
 };
 
+export type StartSynchronizationRequest = {
+  repositoryPath: string;
+};
+
+export type RejectSynchronizationRequest = {
+  repositoryPath: string;
+  proposalId: string;
+};
+
 export type DesktopApi = Readonly<{
   platform: string;
   getRepositoryState: () => Promise<RepositoryState>;
@@ -255,7 +264,12 @@ export type DesktopApi = Readonly<{
   initializeProject: () => Promise<HuzzahProjectState>;
   refreshProjectState: () => Promise<HuzzahProjectState>;
   getSyncSummary: () => Promise<SyncSummary>;
-  getReviewFixture: (fixture?: ReviewFixtureName) => Promise<ReviewProposal>;
+  startSynchronization: (
+    request: StartSynchronizationRequest,
+  ) => Promise<ReviewProposal>;
+  rejectSynchronization: (
+    request: RejectSynchronizationRequest,
+  ) => Promise<void>;
   getGeneratedMetadata: (
     specificationPath: string,
   ) => Promise<GeneratedMetadataState>;

@@ -7,7 +7,6 @@ import type {
   HuzzahProjectState,
   GeneratedMetadataState,
   RegenerateHighlightingResult,
-  ReviewFixtureName,
   ReviewProposal,
   SpecificationChange,
   SyncSummary,
@@ -23,7 +22,7 @@ import {
   persistGeneratedHighlighting,
 } from "./generated-metadata";
 import { HighlightingService } from "./highlighting-service";
-import { buildReviewFixture } from "./review-fixtures";
+import { ReconciliationService } from "./reconciliation-service";
 
 export class ProjectService {
   private repositoryPath: string | null = null;
@@ -35,6 +34,7 @@ export class ProjectService {
     private readonly onChange: (state: HuzzahProjectState) => void = () => {},
     private readonly git = new GitService(),
     private readonly highlighting = new HighlightingService(),
+    private readonly reconciliation = new ReconciliationService(),
   ) {}
 
   open(repositoryPath: string): void {
@@ -55,6 +55,7 @@ export class ProjectService {
     this.refreshTimer = null;
     this.repositoryPath = null;
     this.state = null;
+    void this.reconciliation.rejectAll();
   }
 
   getState(): HuzzahProjectState | null {
@@ -128,10 +129,35 @@ export class ProjectService {
     };
   }
 
-  async getReviewFixture(
-    fixture: ReviewFixtureName = "comprehensive",
-  ): Promise<ReviewProposal> {
-    return buildReviewFixture(await this.getSyncSummary(), fixture);
+  async startSynchronization(): Promise<ReviewProposal> {
+    const summary = await this.getSyncSummary();
+    const state = this.state;
+    if (!state || state.config.status !== "ready") {
+      throw new Error("The Huzzah configuration changed before synchronization started.");
+    }
+    try {
+      return await this.reconciliation.createProposal(
+        summary.repositoryPath,
+        summary.head,
+        state.config.specDirectory,
+        summary.changes,
+      );
+    } catch (error) {
+      return {
+        status: "error",
+        capturedHead: summary.head,
+        title: "Proposal could not be prepared",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Reconciliation failed without changing the live repository.",
+        retryable: true,
+      };
+    }
+  }
+
+  rejectSynchronization(proposalId: string): Promise<void> {
+    return this.reconciliation.reject(this.requireRepository(), proposalId);
   }
 
   async getGeneratedMetadata(

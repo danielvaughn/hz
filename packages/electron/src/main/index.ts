@@ -8,9 +8,10 @@ import type {
 	RepositoryState,
 	SaveFileRequest,
 	HuzzahProjectState,
-	RegenerateHighlightingRequest
+	RegenerateHighlightingRequest,
+	RejectSynchronizationRequest,
+	StartSynchronizationRequest
 } from '../shared/desktop';
-import { REVIEW_FIXTURE_NAMES, type ReviewFixtureName } from '../shared/desktop';
 import { ProjectService } from './project-service';
 import { RepositoryService } from './repository-service';
 
@@ -55,6 +56,17 @@ function isRegenerateHighlightingRequest(value: unknown): value is RegenerateHig
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RegenerateHighlightingRequest>;
 	return typeof request.repositoryPath === 'string' && typeof request.specificationPath === 'string';
+}
+
+function isStartSynchronizationRequest(value: unknown): value is StartSynchronizationRequest {
+	return !!value && typeof value === 'object' &&
+		typeof (value as Partial<StartSynchronizationRequest>).repositoryPath === 'string';
+}
+
+function isRejectSynchronizationRequest(value: unknown): value is RejectSynchronizationRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<RejectSynchronizationRequest>;
+	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string';
 }
 
 function registerDesktopIpc(): void {
@@ -102,11 +114,19 @@ function registerDesktopIpc(): void {
 	ipcMain.handle('project:initialize', () => projectService.initialize());
 	ipcMain.handle('project:refresh', () => projectService.refresh());
 	ipcMain.handle('project:get-sync-summary', () => projectService.getSyncSummary());
-	ipcMain.handle('project:get-review-fixture', (_event, fixture: unknown) => {
-		if (fixture !== undefined && (typeof fixture !== 'string' || !REVIEW_FIXTURE_NAMES.includes(fixture as ReviewFixtureName))) {
-			throw new Error('An unknown review fixture was requested.');
+	ipcMain.handle('project:start-synchronization', (_event, request: unknown) => {
+		if (!repositoryService.root || !isStartSynchronizationRequest(request) ||
+			request.repositoryPath !== repositoryService.root) {
+			throw new Error('A valid synchronization request for the open repository is required.');
 		}
-		return projectService.getReviewFixture(fixture as ReviewFixtureName | undefined);
+		return projectService.startSynchronization();
+	});
+	ipcMain.handle('project:reject-synchronization', (_event, request: unknown) => {
+		if (!repositoryService.root || !isRejectSynchronizationRequest(request) ||
+			request.repositoryPath !== repositoryService.root || !request.proposalId) {
+			throw new Error('A valid proposal rejection request is required.');
+		}
+		return projectService.rejectSynchronization(request.proposalId);
 	});
 	ipcMain.handle('project:get-generated-metadata', (_event, specificationPath: unknown) => {
 		if (typeof specificationPath !== 'string' || specificationPath.length === 0) {
