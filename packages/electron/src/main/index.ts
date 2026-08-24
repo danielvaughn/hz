@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import type {
 	CreateFileRequest,
+	ApproveSynchronizationRequest,
 	RepositoryChange,
 	RepositoryState,
 	SaveFileRequest,
@@ -68,6 +69,14 @@ function isRejectSynchronizationRequest(value: unknown): value is RejectSynchron
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RejectSynchronizationRequest>;
 	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string';
+}
+
+function isApproveSynchronizationRequest(value: unknown): value is ApproveSynchronizationRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<ApproveSynchronizationRequest>;
+	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string' &&
+		typeof request.commitMessage === 'string' &&
+		(request.commitDescription === undefined || typeof request.commitDescription === 'string');
 }
 
 function isRetryProposalHighlightingRequest(value: unknown): value is RetryProposalHighlightingRequest {
@@ -135,6 +144,17 @@ function registerDesktopIpc(): void {
 			throw new Error('A valid proposal rejection request is required.');
 		}
 		return projectService.rejectSynchronization(request.proposalId);
+	});
+	ipcMain.handle('project:approve-synchronization', (_event, request: unknown) => {
+		if (!repositoryService.root || !isApproveSynchronizationRequest(request) ||
+			request.repositoryPath !== repositoryService.root || !request.proposalId) {
+			throw new Error('A valid proposal approval request is required.');
+		}
+		return projectService.approveSynchronization(
+			request.proposalId,
+			request.commitMessage,
+			request.commitDescription
+		);
 	});
 	ipcMain.handle('project:retry-proposal-highlighting', (_event, request: unknown) => {
 		if (!repositoryService.root || !isRetryProposalHighlightingRequest(request) ||

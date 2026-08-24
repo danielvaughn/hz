@@ -152,9 +152,30 @@ export type ReconciliationProposalError = {
   retryable: boolean;
 };
 
+export type ReconciliationProposalStale = {
+  status: "stale";
+  id: string;
+  capturedHead: string;
+  title: string;
+  message: string;
+  reasons: string[];
+};
+
 export type ReviewProposal =
   | ReconciliationProposal
-  | ReconciliationProposalError;
+  | ReconciliationProposalError
+  | ReconciliationProposalStale;
+
+export type ApproveSynchronizationRequest = {
+  repositoryPath: string;
+  proposalId: string;
+  commitMessage: string;
+  commitDescription?: string;
+};
+
+export type ApproveSynchronizationResult =
+  | { status: "committed"; commit: string }
+  | ReconciliationProposalStale;
 
 export const GENERATED_ARTIFACT_VERSION = 1 as const;
 export const HIGHLIGHT_TAXONOMY_VERSION = 1 as const;
@@ -282,6 +303,9 @@ export type DesktopApi = Readonly<{
   startSynchronization: (
     request: StartSynchronizationRequest,
   ) => Promise<ReviewProposal>;
+  approveSynchronization: (
+    request: ApproveSynchronizationRequest,
+  ) => Promise<ApproveSynchronizationResult>;
   rejectSynchronization: (
     request: RejectSynchronizationRequest,
   ) => Promise<void>;

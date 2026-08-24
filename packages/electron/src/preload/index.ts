@@ -25,6 +25,8 @@ const desktop: DesktopApi = Object.freeze({
   getSyncSummary: () => ipcRenderer.invoke("project:get-sync-summary"),
   startSynchronization: (request) =>
     ipcRenderer.invoke("project:start-synchronization", request),
+  approveSynchronization: (request) =>
+    ipcRenderer.invoke("project:approve-synchronization", request),
   rejectSynchronization: (request) =>
     ipcRenderer.invoke("project:reject-synchronization", request),
   retryProposalHighlighting: (request) =>

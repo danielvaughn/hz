@@ -6,6 +6,7 @@ import type {
   HuzzahConfigState,
   HuzzahProjectState,
   GeneratedMetadataState,
+  ApproveSynchronizationResult,
   RegenerateHighlightingResult,
 	ReconciliationProposal,
   ReviewProposal,
@@ -159,6 +160,21 @@ export class ProjectService {
 
   rejectSynchronization(proposalId: string): Promise<void> {
     return this.reconciliation.reject(this.requireRepository(), proposalId);
+  }
+
+  async approveSynchronization(
+    proposalId: string,
+    commitMessage: string,
+    commitDescription?: string,
+  ): Promise<ApproveSynchronizationResult> {
+    const result = await this.reconciliation.approve(
+      this.requireRepository(),
+      proposalId,
+      commitMessage,
+      commitDescription,
+    );
+    if (result.status === "committed") await this.refresh();
+    return result;
   }
 
   retryProposalHighlighting(proposalId: string, specificationPath: string): Promise<ReconciliationProposal> {

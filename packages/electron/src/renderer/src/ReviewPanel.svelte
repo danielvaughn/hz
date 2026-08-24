@@ -10,10 +10,11 @@
 		| { type: 'file'; name: string; path: string; file: ProposalFileOperation };
 	type VisibleReviewTreeNode = ReviewTreeNode & { depth: number };
 
-	let { proposal, loading = false, onReject, onRetry, onRetryHighlighting }: {
+	let { proposal, loading = false, onReject, onApprove, onRetry, onRetryHighlighting }: {
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
+		onApprove: (commitMessage: string, commitDescription: string) => void;
 		onRetry: () => void;
 		onRetryHighlighting: (specificationPath: string) => void;
 	} = $props();
@@ -138,14 +139,16 @@
 
 	{#if loading}
 		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Preparing an isolated proposal…</small></div>
-	{:else if proposal.status === 'error'}
+	{:else if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
-			<span class="error-code">PROPOSAL / INVALID</span>
+			<span class="error-code">PROPOSAL / {proposal.status === 'stale' ? 'STALE' : 'INVALID'}</span>
 			<div class="error-glyph">!</div>
 			<h3>{proposal.title}</h3>
 			<p>{proposal.message}</p>
+			{#if proposal.status === 'stale'}<ul>{#each proposal.reasons as reason}<li>{reason}</li>{/each}</ul>{/if}
 			<small>HEAD {proposal.capturedHead.slice(0, 10)} · LIVE REPOSITORY UNCHANGED</small>
-			{#if proposal.retryable}<button onclick={onRetry}>TRY AGAIN</button>{/if}
+			{#if proposal.status === 'error' && proposal.retryable}<button onclick={onRetry}>TRY AGAIN</button>{/if}
+			{#if proposal.status === 'stale'}<button onclick={onReject}>DISMISS</button>{/if}
 		</div>
 	{:else}
 		<header class="review-panel-title">
@@ -210,8 +213,8 @@
 				<input id="commit-message" bind:value={commitMessage} spellcheck="false" />
 				<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
 			</div>
-			<div class="commit-actions"><button class="reject" onclick={onReject}>REJECT</button><button class="approve" disabled title="Approval is enabled in Milestone 9">APPROVE &amp; COMMIT</button></div>
-			<small>ISOLATED PROPOSAL · LIVE REPOSITORY UNCHANGED · APPROVAL ENABLES IN MILESTONE 9</small>
+			<div class="commit-actions"><button class="reject" onclick={onReject} disabled={loading}>REJECT</button><button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'COMMITTING…' : 'APPROVE & COMMIT'}</button></div>
+			<small>ISOLATED PROPOSAL · EXACT REVIEWED PATHS ONLY · UNRELATED CHANGES EXCLUDED</small>
 		</footer>
 	{/if}
 </aside>

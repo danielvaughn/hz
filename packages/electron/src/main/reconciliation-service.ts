@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
 	copyFile,
+	chmod,
 	lstat,
 	mkdir,
 	mkdtemp,
@@ -31,6 +32,7 @@ import { Type } from 'typebox';
 import type {
 	InferenceModel,
 	InferenceUsage,
+	ApproveSynchronizationResult,
 	HighlightMark,
 	ProposalDiffLine,
 	ProposalFileOperation,
@@ -109,7 +111,15 @@ type ActiveProposal = {
 	baselinePath: string;
 	workspacePath: string;
 	reviewBasePath: string;
+	snapshot: ReconciliationSnapshot;
 	proposal: ReconciliationProposal;
+	rollbackOriginals?: Map<string, { exists: boolean; mode?: number }>;
+	transactionTemps?: Set<string>;
+};
+
+export type ApprovalTransactionHooks = {
+	beforeRefUpdate?: () => void | Promise<void>;
+	afterRefUpdate?: () => void | Promise<void>;
 };
 
 type PreparedHighlighting = ProposalHighlighting & { marks?: HighlightMark[] };
@@ -525,17 +535,20 @@ export class ReconciliationService {
 	private readonly temporaryParent: string;
 	private readonly gitExecutable: string;
 	private readonly highlighter: ProposalHighlighter;
+	private readonly approvalHooks: ApprovalTransactionHooks;
 
 	constructor(
 		runner: ReconciliationRunner = new AgentReconciliationRunner(),
 		temporaryParent = tmpdir(),
 		gitExecutable = 'git',
-		highlighter: ProposalHighlighter = new HighlightingService()
+		highlighter: ProposalHighlighter = new HighlightingService(),
+		approvalHooks: ApprovalTransactionHooks = {}
 	) {
 		this.runner = runner;
 		this.temporaryParent = temporaryParent;
 		this.gitExecutable = gitExecutable;
 		this.highlighter = highlighter;
+		this.approvalHooks = approvalHooks;
 	}
 
 	async createProposal(
@@ -607,13 +620,244 @@ export class ReconciliationService {
 				highlighting: highlighting.map(({ marks: _marks, ...result }) => result)
 			};
 			this.pending.delete(root);
-			this.active.set(id, { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, proposal });
+			this.active.set(id, { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal });
 			return proposal;
 		} catch (error) {
 			this.pending.delete(root);
 			await rm(root, { recursive: true, force: true });
 			throw error;
 		}
+	}
+
+	async approve(
+		repositoryPath: string,
+		proposalId: string,
+		commitMessage: string,
+		commitDescription = ''
+	): Promise<ApproveSynchronizationResult> {
+		const active = this.active.get(proposalId);
+		if (!active || active.repositoryPath !== repositoryPath) {
+			throw new Error('The reconciliation proposal is no longer available.');
+		}
+		const subject = commitMessage.trim();
+		if (!subject) throw new Error('A commit message is required.');
+		if (subject.includes('\n') || subject.includes('\r')) throw new Error('The commit subject must be a single line.');
+		if (Buffer.byteLength(subject) > 512 || Buffer.byteLength(commitDescription) > 64 * 1024) {
+			throw new Error('The commit message is too large.');
+		}
+
+		const paths = this.synchronizedPaths(active);
+		const relevantPaths = this.relevantPaths(active, paths);
+		const staleReasons = await this.stalenessReasons(active, relevantPaths);
+		if (staleReasons.length > 0) return this.staleResult(active, staleReasons);
+
+		const indexPath = join(active.root, 'approval.index');
+		const gitEnvironment = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_WORK_TREE: active.workspacePath };
+		await this.gitWithOptions(repositoryPath, ['read-tree', active.head], { env: gitEnvironment });
+		await this.gitWithOptions(repositoryPath, ['add', '-f', '-A', '--', ...paths], { env: gitEnvironment });
+		const tree = (await this.gitWithOptions(repositoryPath, ['write-tree'], { env: gitEnvironment })).trim();
+		const ref = (await this.git(repositoryPath, ['symbolic-ref', '-q', 'HEAD'])).trim();
+		if (!ref.startsWith('refs/heads/')) throw new Error('Approval requires an attached local branch.');
+		const body = commitDescription.trim();
+		const message = body ? `${subject}\n\n${body}\n` : `${subject}\n`;
+		const messagePath = join(active.root, 'commit-message.txt');
+		await writeFile(messagePath, message, 'utf8');
+		const commit = (await this.gitWithOptions(
+			repositoryPath,
+			['commit-tree', tree, '-p', active.head, '-F', messagePath]
+		)).trim();
+
+		const finalStaleReasons = await this.stalenessReasons(active, relevantPaths);
+		if (finalStaleReasons.length > 0) return this.staleResult(active, finalStaleReasons);
+
+		let refUpdated = false;
+		try {
+			await this.applyReviewedPaths(active, paths);
+			await this.approvalHooks.beforeRefUpdate?.();
+			await this.git(repositoryPath, ['update-ref', ref, commit, active.head]);
+			refUpdated = true;
+			await this.approvalHooks.afterRefUpdate?.();
+		} catch (error) {
+			let rollbackError: unknown;
+			try {
+				if (refUpdated) await this.git(repositoryPath, ['update-ref', ref, active.head, commit]);
+				await this.rollbackReviewedPaths(active, paths);
+			} catch (failure) {
+				rollbackError = failure;
+			}
+			if (rollbackError) {
+				throw new Error(`Approval failed and rollback was incomplete: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`, { cause: error });
+			}
+			throw error;
+		}
+
+		this.active.delete(proposalId);
+		await rm(active.root, { recursive: true, force: true }).catch(() => undefined);
+		return { status: 'committed', commit };
+	}
+
+	private synchronizedPaths(active: ActiveProposal): string[] {
+		const paths = new Set<string>();
+		for (const { change } of active.snapshot.specifications) {
+			paths.add(change.path);
+			if (change.kind === 'renamed') paths.add(change.oldPath);
+		}
+		for (const operation of active.proposal.operations) {
+			paths.add(operation.path);
+			if (operation.oldPath) paths.add(operation.oldPath);
+		}
+		return [...paths].sort();
+	}
+
+	private relevantPaths(active: ActiveProposal, synchronizedPaths: string[]): string[] {
+		return [...new Set([
+			...synchronizedPaths,
+			...active.proposal.mappings.flatMap((mapping) => [mapping.specificationPath, mapping.sourcePath]),
+			...active.proposal.highlighting.map((result) => result.specificationPath)
+		])].sort();
+	}
+
+	private staleResult(active: ActiveProposal, reasons: string[]): Extract<ApproveSynchronizationResult, { status: 'stale' }> {
+		return {
+			status: 'stale',
+			id: active.proposal.id,
+			capturedHead: active.head,
+			title: 'Proposal is stale',
+			message: 'The repository changed after this proposal was prepared. Reject it and synchronize again.',
+			reasons
+		};
+	}
+
+	private async stalenessReasons(active: ActiveProposal, paths: string[]): Promise<string[]> {
+		const reasons: string[] = [];
+		try {
+			const [head, worktree, gitDirectory] = await Promise.all([
+				this.git(active.repositoryPath, ['rev-parse', '--verify', 'HEAD']).then((value) => value.trim()),
+				realpath(active.repositoryPath),
+				this.git(active.repositoryPath, ['rev-parse', '--absolute-git-dir']).then((value) => realpath(value.trim()))
+			]);
+			if (head !== active.head) reasons.push('HEAD changed.');
+			if (worktree !== active.snapshot.repositoryIdentity.worktree || gitDirectory !== active.snapshot.repositoryIdentity.gitDirectory) {
+				reasons.push('The repository identity changed.');
+			}
+		} catch {
+			reasons.push('The repository or HEAD is no longer available.');
+		}
+
+		try {
+			const config = await readFile(resolveInside(active.repositoryPath, CONFIG_PATH));
+			if (sha256(config) !== active.snapshot.config.hash) reasons.push(`${CONFIG_PATH} changed.`);
+		} catch {
+			reasons.push(`${CONFIG_PATH} is no longer readable.`);
+		}
+
+		for (const path of paths) {
+			const expected = active.snapshot.fileHashes[path];
+			const target = resolveInside(active.repositoryPath, path);
+			try {
+				const info = await lstat(target);
+				if (!info.isFile() || info.isSymbolicLink()) {
+					reasons.push(`${path} changed type.`);
+					continue;
+				}
+				if (expected === undefined || sha256(await readFile(target)) !== expected) reasons.push(`${path} changed.`);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+					if (expected !== undefined) reasons.push(`${path} was deleted.`);
+				} else reasons.push(`${path} is no longer readable.`);
+			}
+		}
+		return [...new Set(reasons)];
+	}
+
+	private async applyReviewedPaths(active: ActiveProposal, paths: string[]): Promise<void> {
+		const backupRoot = join(active.root, 'approval-backup');
+		await rm(backupRoot, { recursive: true, force: true });
+		await mkdir(backupRoot);
+		const originals = new Map<string, { exists: boolean; mode?: number }>();
+		active.rollbackOriginals = originals;
+		active.transactionTemps = new Set();
+		const prepared = new Map<string, string>();
+		const reviewedModes = new Map<string, number>();
+
+		// Validate the complete set before placing transaction files in the worktree.
+		for (const path of paths) {
+			const target = resolveInside(active.repositoryPath, path);
+			try {
+				const info = await lstat(target);
+				if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Cannot approve over unsupported path ${path}.`);
+				originals.set(path, { exists: true, mode: info.mode });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+				originals.set(path, { exists: false });
+			}
+
+			const reviewed = resolveInside(active.workspacePath, path);
+			try {
+				const info = await lstat(reviewed);
+				if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Reviewed path ${path} is unsupported.`);
+				reviewedModes.set(path, info.mode);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+			}
+		}
+
+		for (const path of paths) {
+			const target = resolveInside(active.repositoryPath, path);
+			const original = originals.get(path)!;
+			if (original.exists) await this.copySnapshotFile(target, resolveInside(backupRoot, path));
+			const reviewedMode = reviewedModes.get(path);
+			if (reviewedMode !== undefined) {
+				const reviewed = resolveInside(active.workspacePath, path);
+				await mkdir(join(target, '..'), { recursive: true });
+				const temporary = join(target, `..`, `.huzzah-approval-${randomUUID()}`);
+				await copyFile(reviewed, temporary);
+				await chmod(temporary, reviewedMode);
+				prepared.set(path, temporary);
+				active.transactionTemps.add(temporary);
+			}
+		}
+
+		for (const path of paths) {
+			const target = resolveInside(active.repositoryPath, path);
+			const temporary = prepared.get(path);
+			if (temporary) {
+				await rename(temporary, target);
+				active.transactionTemps.delete(temporary);
+			}
+			else await unlink(target).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== 'ENOENT') throw error;
+			});
+		}
+	}
+
+	private async rollbackReviewedPaths(active: ActiveProposal, paths: string[]): Promise<void> {
+		const originals = active.rollbackOriginals;
+		if (!originals) return;
+		for (const temporary of active.transactionTemps ?? []) {
+			await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== 'ENOENT') throw error;
+			});
+		}
+		const backupRoot = join(active.root, 'approval-backup');
+		for (const path of paths) {
+			const original = originals.get(path);
+			if (!original) continue;
+			const target = resolveInside(active.repositoryPath, path);
+			if (!original.exists) {
+				await unlink(target).catch((error: NodeJS.ErrnoException) => {
+					if (error.code !== 'ENOENT') throw error;
+				});
+				continue;
+			}
+			await mkdir(join(target, '..'), { recursive: true });
+			const temporary = join(target, `..`, `.huzzah-rollback-${randomUUID()}`);
+			await copyFile(resolveInside(backupRoot, path), temporary);
+			if (original.mode !== undefined) await chmod(temporary, original.mode);
+			await rename(temporary, target);
+		}
+		active.rollbackOriginals = undefined;
+		active.transactionTemps = undefined;
 	}
 
 	async reject(repositoryPath: string, proposalId: string): Promise<void> {
@@ -1094,12 +1338,21 @@ export class ReconciliationService {
 	}
 
 	private async git(repositoryPath: string | undefined, args: string[]): Promise<string> {
+		return this.gitWithOptions(repositoryPath, args);
+	}
+
+	private async gitWithOptions(
+		repositoryPath: string | undefined,
+		args: string[],
+		options: { env?: NodeJS.ProcessEnv } = {}
+	): Promise<string> {
 		const command = repositoryPath ? ['-C', repositoryPath, ...args] : args;
 		const result = await execFileAsync(this.gitExecutable, command, {
 			encoding: 'utf8',
 			maxBuffer: 32 * 1024 * 1024,
 			timeout: 30_000,
-			windowsHide: true
+			windowsHide: true,
+			env: options.env
 		});
 		return result.stdout;
 	}

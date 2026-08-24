@@ -225,7 +225,7 @@
 
 	async function rejectReview(): Promise<void> {
 		const proposal = reviewProposal;
-		if (!repository || !proposal || proposal.status !== 'ready') {
+		if (!repository || !proposal || proposal.status === 'error') {
 			reviewProposal = null;
 			return;
 		}
@@ -234,6 +234,27 @@
 			reviewProposal = null;
 		} catch (error) {
 			projectActionError = errorMessage(error);
+		}
+	}
+
+	async function approveReview(commitMessage: string, commitDescription: string): Promise<void> {
+		const proposal = reviewProposal;
+		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
+		loadingReview = true;
+		projectActionError = '';
+		try {
+			const result = await window.desktop.approveSynchronization({
+				repositoryPath: repository.path,
+				proposalId: proposal.id,
+				commitMessage,
+				commitDescription
+			});
+			if (result.status === 'stale') reviewProposal = result;
+			else reviewProposal = null;
+		} catch (error) {
+			projectActionError = errorMessage(error);
+		} finally {
+			loadingReview = false;
 		}
 	}
 
@@ -626,7 +647,7 @@
 					</div>
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
-			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
+			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(message, description) => void approveReview(message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">
