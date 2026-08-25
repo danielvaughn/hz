@@ -292,6 +292,7 @@ export type DesktopApi = Readonly<{
   platform: string;
   getRepositoryState: () => Promise<RepositoryState>;
   openRepository: () => Promise<RepositoryState | null>;
+  onOpenRepositoryRequest: (listener: () => void) => () => void;
   closeRepository: () => Promise<void>;
   onCloseRepositoryRequest: (listener: () => void) => () => void;
   readFile: (path: string) => Promise<FilePreview>;

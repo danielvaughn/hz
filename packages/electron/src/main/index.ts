@@ -28,6 +28,11 @@ function requestCloseRepository(window?: BrowserWindow): void {
 	if (target && !target.isDestroyed()) target.webContents.send('repository:request-close');
 }
 
+function requestOpenRepository(window?: BrowserWindow): void {
+	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	if (target && !target.isDestroyed()) target.webContents.send('repository:request-open');
+}
+
 function updateCloseRepositoryMenu(): void {
 	const item = Menu.getApplicationMenu()?.getMenuItemById('close-repository');
 	if (item) item.enabled = repositoryService.root !== null;
@@ -39,6 +44,14 @@ function createApplicationMenu(): void {
 		{
 			label: 'File',
 			submenu: [
+				{
+					label: 'Open Repository…',
+					accelerator: 'CmdOrCtrl+O',
+					click: (_item, window) => requestOpenRepository(
+						window instanceof BrowserWindow ? window : undefined
+					)
+				},
+				{ type: 'separator' },
 				{
 					id: 'close-repository',
 					label: 'Close Repository',

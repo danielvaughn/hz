@@ -76,20 +76,22 @@ button:focus-visible,
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  justify-self: start;
   gap: 10px;
+  max-width: 100%;
   min-width: 0;
   padding: 0 18px;
   border: 0;
-  border-right: 1px solid var(--line-soft);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   font: 600 8px/1 var(--font-mono);
   letter-spacing: 0.12em;
   text-align: left;
+  transition: color 140ms ease;
 }
 .repository-identity:hover:not(:disabled) {
-  background: var(--panel-hover);
+  color: var(--text);
 }
 .repository-identity:disabled {
   cursor: wait;
@@ -97,7 +99,7 @@ button:focus-visible,
 }
 .repository-identity strong {
   flex: 0 0 auto;
-  color: var(--text);
+  color: inherit;
   font-size: 10px;
   letter-spacing: 0.04em;
 }
@@ -106,7 +108,7 @@ button:focus-visible,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-muted);
+  color: inherit;
   font-size: 8px;
   letter-spacing: 0;
 }

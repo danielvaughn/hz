@@ -542,6 +542,7 @@
 		window.addEventListener('keydown', handleKeydown);
 		window.addEventListener('click', closeFileMenu);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
+		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
 		const unsubscribeProject = window.desktop.onProjectStateChange((state) => {
 			if (repository?.path === state.repositoryPath) {
@@ -554,7 +555,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 

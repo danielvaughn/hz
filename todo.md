@@ -18,3 +18,9 @@
 [x] above the file navigator is a region that says "FILES" with the name of the project underneath it. delete this.
 [x] below that there is a "1 spec | 0 changed" - delete this too
 [x] at the bottom of the file nav it says "WATCHING ... DARWIN". idk what this is, delete it
+
+## file view
+
+[ ] "highlighted with" message doesn't need to exist, delete it
+[ ] "152 B | saved | metadata stale" delete this as well
+[ ] the sync button doesn't need the number of changed files, just always say "sync"
