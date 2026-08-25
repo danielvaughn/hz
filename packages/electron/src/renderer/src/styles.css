@@ -156,24 +156,6 @@ button:focus-visible,
   font-size: 8px;
   letter-spacing: 0;
 }
-.close-repository-button {
-  height: 100%;
-  padding: 0 14px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  font: 650 8px/1 var(--font-mono);
-  letter-spacing: 0.12em;
-  transition:
-    color 160ms ease,
-    background 160ms ease;
-}
-.close-repository-button:hover {
-  color: #d99a85;
-  background: rgba(210, 123, 101, 0.07);
-}
 kbd {
   min-width: 20px;
   padding: 3px 5px;

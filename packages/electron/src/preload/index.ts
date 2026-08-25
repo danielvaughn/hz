@@ -15,6 +15,11 @@ const desktop: DesktopApi = Object.freeze({
     ipcRenderer.invoke("repository:open") as Promise<RepositoryState | null>,
   closeRepository: () =>
     ipcRenderer.invoke("repository:close") as Promise<void>,
+  onCloseRepositoryRequest: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("repository:request-close", handler);
+    return () => ipcRenderer.removeListener("repository:request-close", handler);
+  },
   readFile: (path) => ipcRenderer.invoke("repository:read-file", path),
   createFile: (request) =>
     ipcRenderer.invoke("repository:create-file", request),

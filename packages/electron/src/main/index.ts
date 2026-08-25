@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import type { MenuItemConstructorOptions } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +22,42 @@ const currentDirectory = dirname(fileURLToPath(import.meta.url));
 const SETTINGS_FILE = 'desktop-settings.json';
 
 app.setName('Huzzah');
+
+function requestCloseRepository(window?: BrowserWindow): void {
+	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	if (target && !target.isDestroyed()) target.webContents.send('repository:request-close');
+}
+
+function updateCloseRepositoryMenu(): void {
+	const item = Menu.getApplicationMenu()?.getMenuItemById('close-repository');
+	if (item) item.enabled = repositoryService.root !== null;
+}
+
+function createApplicationMenu(): void {
+	const template: MenuItemConstructorOptions[] = [
+		...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+		{
+			label: 'File',
+			submenu: [
+				{
+					id: 'close-repository',
+					label: 'Close Repository',
+					enabled: false,
+					click: (_item, window) => requestCloseRepository(
+						window instanceof BrowserWindow ? window : undefined
+					)
+				},
+				...(process.platform === 'darwin'
+					? []
+					: [{ type: 'separator' as const }, { role: 'quit' as const }])
+			]
+		},
+		{ role: 'editMenu' },
+		{ role: 'viewMenu' },
+		{ role: 'windowMenu' }
+	];
+	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 function broadcast(channel: string, payload: unknown): void {
 	for (const window of BrowserWindow.getAllWindows()) {
@@ -94,6 +131,7 @@ function registerDesktopIpc(): void {
 		const state = await repositoryService.getState();
 		if (state.status === 'ready') projectService.open(state.repository.path);
 		else projectService.close();
+		updateCloseRepositoryMenu();
 		return state;
 	});
 	ipcMain.handle('repository:open', async (event): Promise<RepositoryState | null> => {
@@ -108,11 +146,13 @@ function registerDesktopIpc(): void {
 		const repository = await repositoryService.open(selection.filePaths[0]);
 		await repositoryService.saveRecent(repository.path);
 		projectService.open(repository.path);
+		updateCloseRepositoryMenu();
 		return { status: 'ready', repository };
 	});
 	ipcMain.handle('repository:close', () => {
 		repositoryService.close();
 		projectService.close();
+		updateCloseRepositoryMenu();
 	});
 	ipcMain.handle('repository:read-file', (_event, path: unknown) => {
 		if (typeof path !== 'string' || path.length === 0) throw new Error('A file path is required.');
@@ -215,6 +255,7 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
 	registerDesktopIpc();
+	createApplicationMenu();
 	createWindow();
 
 	app.on('activate', () => {

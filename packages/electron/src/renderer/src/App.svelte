@@ -542,6 +542,7 @@
 		window.addEventListener('keydown', handleKeydown);
 		window.addEventListener('click', closeFileMenu);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
+		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
 		const unsubscribeProject = window.desktop.onProjectStateChange((state) => {
 			if (repository?.path === state.repositoryPath) {
 				projectState = state;
@@ -553,7 +554,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeProject(); };
+		return () => { window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 
@@ -573,7 +574,6 @@
 			<div class="repository-actions">
 				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
 				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}{#if specificationChanges.length > 0}<span>{specificationChanges.length}</span>{/if}</button>
-				<button class="close-repository-button" onclick={closeRepository}>CLOSE</button>
 			</div>
 		</header>
 	{/if}
