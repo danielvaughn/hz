@@ -52,19 +52,27 @@ export class GitService {
 		}
 
 		try {
-			const trackedOutput = await this.run(repositoryPath, [
-				'diff',
-				'--no-ext-diff',
-				'--name-status',
-				'-z',
-				'--find-renames',
-				'HEAD',
-				'--'
+			const [trackedOutput, untrackedOutput] = await Promise.all([
+				this.run(repositoryPath, [
+					'diff',
+					'--no-ext-diff',
+					'--name-status',
+					'-z',
+					'--find-renames',
+					'HEAD',
+					'--'
+				]),
+				this.run(repositoryPath, ['ls-files', '--others', '--exclude-standard', '-z', '--'])
 			]);
-			const changes = await this.normalizeIndexOnlyDeletions(
+			const trackedChanges = await this.normalizeIndexOnlyDeletions(
 				repositoryPath,
 				this.parseNameStatus(trackedOutput)
 			);
+			const untrackedChanges: GitFileChange[] = untrackedOutput
+				.split('\0')
+				.filter(Boolean)
+				.map((path) => ({ kind: 'added', path }));
+			const changes = [...trackedChanges, ...untrackedChanges];
 			return { status: 'ready', repositoryRoot: root, head, changes };
 		} catch (error) {
 			if (this.isUnavailable(error)) return { status: 'unavailable' };

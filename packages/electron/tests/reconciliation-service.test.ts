@@ -15,7 +15,7 @@ import {
 	type ReconciliationSnapshot
 } from '../src/main/reconciliation-service.ts';
 import { GitService } from '../src/main/git-service.ts';
-import { loadGeneratedMetadata, persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
+import { generatedArtifactPath, loadGeneratedMetadata, persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
 
 const execFileAsync = promisify(execFile);
 const model = { provider: 'test', id: 'deterministic' };
@@ -374,18 +374,24 @@ test('commit all includes every tracked change but excludes untracked files', as
 	}
 });
 
-test('Git project changes exclude untracked specifications until they are staged', async () => {
+test('Git project changes include untracked specifications without staging', async () => {
 	const fixture = await repositoryFixture();
 	try {
 		const repositoryPath = await realpath(fixture.repository);
-		await writeFile(join(fixture.repository, 'hz/untracked.hz'), 'Not tracked yet.\n');
-		const before = await new GitService().inspectRepository(repositoryPath);
-		assert.equal(before.status, 'ready');
-		if (before.status === 'ready') assert.equal(before.changes.some((change) => change.path === 'hz/untracked.hz'), false);
-		await git(fixture.repository, 'add', 'hz/untracked.hz');
-		const after = await new GitService().inspectRepository(repositoryPath);
-		assert.equal(after.status, 'ready');
-		if (after.status === 'ready') assert.equal(after.changes.some((change) => change.path === 'hz/untracked.hz'), true);
+		await Promise.all([
+			writeFile(join(fixture.repository, 'hz/untracked.hz'), 'Not tracked yet.\n'),
+			writeFile(join(fixture.repository, 'hz/ignored.hz'), 'Ignored.\n'),
+			writeFile(join(fixture.repository, '.gitignore'), 'ignored.txt\nhz/ignored.hz\n')
+		]);
+		const state = await new GitService().inspectRepository(repositoryPath);
+		assert.equal(state.status, 'ready');
+		if (state.status === 'ready') {
+			assert.deepEqual(
+				state.changes.find((change) => change.path === 'hz/untracked.hz'),
+				{ kind: 'added', path: 'hz/untracked.hz' }
+			);
+			assert.equal(state.changes.some((change) => change.path === 'hz/ignored.hz'), false);
+		}
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -425,6 +431,40 @@ test('marks a proposal stale when an affected file drifts before approval', asyn
 		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'external drift';\n");
 		await service.reject(fixture.repository, proposal.id);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('approves an added specification after proposal highlighting creates its metadata', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const specificationPath = 'hz/color.hz';
+		await writeFile(join(fixture.repository, specificationPath), 'Set color to blue.\n');
+		const result = readyResult();
+		result.summary = 'Add the requested color export.';
+		result.operations = [{ kind: 'create', path: 'src/color.ts', content: "export const color = 'blue';\n" }];
+		result.mappings = [{
+			specificationPath,
+			sourcePath: 'src/color.ts',
+			specification: { from: { line: 1, column: 0 }, to: { line: 1, column: 0 } },
+			source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+		}];
+		const service = new ReconciliationService(new StubRunner(result), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'added', path: specificationPath }]
+		);
+
+		assert.equal((await loadGeneratedMetadata(fixture.repository, specificationPath)).artifactStatus, 'ready');
+		assert.equal(proposal.operations.some((operation) =>
+			operation.path === generatedArtifactPath(specificationPath) && operation.kind === 'create'
+		), true);
+		const approval = await service.approve(fixture.repository, proposal.id, 'apply');
+		assert.deepEqual(approval, { status: 'applied' });
+		assert.equal(await readFile(join(fixture.repository, 'src/color.ts'), 'utf8'), "export const color = 'blue';\n");
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}

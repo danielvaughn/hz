@@ -38,8 +38,9 @@
 
 	async function applyLanguage(filePath: string): Promise<void> {
 		const request = ++languageRequest;
-		const lookupPath = filePath.toLowerCase().endsWith('.hz') ? `${filePath}.md` : filePath;
-		const description = LanguageDescription.matchFilename(languages, lookupPath);
+		const description = filePath.toLowerCase().endsWith('.hz')
+			? null
+			: LanguageDescription.matchFilename(languages, filePath);
 		const support = description ? await description.load() : [];
 		if (request !== languageRequest || !view) return;
 		view.dispatch({ effects: language.reconfigure(support) });

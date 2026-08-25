@@ -1122,7 +1122,7 @@ export class ReconciliationService {
 			}
 		}
 		for (const operation of operations) {
-			if (operation.kind === 'create') snapshot.fileHashes[operation.path] = null;
+			if (operation.kind === 'create' && !operation.generatedMetadata) snapshot.fileHashes[operation.path] = null;
 			if (operation.kind === 'rename') snapshot.fileHashes[operation.path] = null;
 		}
 	}
