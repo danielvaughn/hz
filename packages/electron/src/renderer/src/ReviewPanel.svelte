@@ -147,7 +147,7 @@
 			<h3>{proposal.title}</h3>
 			<p>{proposal.message}</p>
 			{#if proposal.status === 'stale'}<ul>{#each proposal.reasons as reason}<li>{reason}</li>{/each}</ul>{/if}
-			<small>HEAD {proposal.capturedHead.slice(0, 10)} · LIVE REPOSITORY UNCHANGED</small>
+			<small>HEAD {proposal.capturedHead.slice(0, 10)} · SOURCE FILES UNCHANGED</small>
 			{#if proposal.status === 'error' && proposal.retryable}<button onclick={onRetry}>TRY AGAIN</button>{/if}
 			{#if proposal.status === 'stale'}<button onclick={onReject}>DISMISS</button>{/if}
 		</div>

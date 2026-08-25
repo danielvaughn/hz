@@ -153,7 +153,7 @@ export class ProjectService {
         message:
           error instanceof Error
             ? error.message
-            : "Reconciliation failed without changing the live repository.",
+            : "Reconciliation failed without changing source files.",
         retryable: true,
       };
     }

@@ -15,7 +15,7 @@ import {
 	type ReconciliationSnapshot
 } from '../src/main/reconciliation-service.ts';
 import { GitService } from '../src/main/git-service.ts';
-import { persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
+import { loadGeneratedMetadata, persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
 
 const execFileAsync = promisify(execFile);
 const model = { provider: 'test', id: 'deterministic' };
@@ -113,7 +113,6 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 	try {
 		const runner = new StubRunner(readyResult());
 		const service = new ReconciliationService(runner, fixture.proposals, 'git', highlighter);
-		const statusBefore = await git(fixture.repository, 'status', '--short');
 		const proposal = await service.createProposal(
 			fixture.repository,
 			fixture.head,
@@ -121,7 +120,7 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 
-		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'create']);
+		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'modify']);
 		assert.equal(proposal.operations.at(-1)?.generatedMetadata, true);
 		assert.ok(proposal.operations.every((operation) => operation.binary || operation.diff.length > 0 || operation.kind === 'rename'));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'deletion' && line.text.includes('manual')));
@@ -142,9 +141,10 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 		await assert.rejects(readFile(join(fixture.repository, 'src/create.ts')));
 		assert.equal(await readFile(join(fixture.repository, 'src/rename.ts'), 'utf8'), 'export const renamed = true;\n');
 		assert.equal(await readFile(join(fixture.repository, 'src/delete.ts'), 'utf8'), 'export const obsolete = true;\n');
-		assert.equal(await git(fixture.repository, 'status', '--short'), statusBefore);
-
 		await service.reject(fixture.repository, proposal.id);
+		const liveMetadata = await loadGeneratedMetadata(fixture.repository, 'hz/change.hz');
+		assert.equal(liveMetadata.highlighting.status, 'current');
+		assert.equal(liveMetadata.highlighting.marks?.[0]?.category, 'action');
 		assert.deepEqual(await readdir(fixture.proposals), []);
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
@@ -434,8 +434,6 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 	const fixture = await repositoryFixture();
 	try {
 		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n");
-		const statusBefore = await git(fixture.repository, 'status', '--porcelain=v1', '-z');
-		const indexBefore = await readFile(join(fixture.repository, '.git/index'));
 		const service = new ReconciliationService(
 			new StubRunner(readyResult()),
 			fixture.proposals,
@@ -449,6 +447,8 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 			'hz',
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
+		const statusAfterHighlighting = await git(fixture.repository, 'status', '--porcelain=v1', '-z');
+		const indexBeforeApproval = await readFile(join(fixture.repository, '.git/index'));
 		await assert.rejects(
 			service.approve(fixture.repository, proposal.id, 'commit-sync', proposal.commitMessage),
 			/injected approval failure/
@@ -458,8 +458,9 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 		await assert.rejects(readFile(join(fixture.repository, 'src/create.ts')));
 		assert.equal(await readFile(join(fixture.repository, 'src/rename.ts'), 'utf8'), 'export const renamed = true;\n');
 		assert.equal(await readFile(join(fixture.repository, 'src/delete.ts'), 'utf8'), 'export const obsolete = true;\n');
-		assert.ok((await readFile(join(fixture.repository, '.git/index'))).equals(indexBefore));
-		assert.equal(await git(fixture.repository, 'status', '--porcelain=v1', '-z'), statusBefore);
+		assert.ok((await readFile(join(fixture.repository, '.git/index'))).equals(indexBeforeApproval));
+		assert.equal(await git(fixture.repository, 'status', '--porcelain=v1', '-z'), statusAfterHighlighting);
+		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).highlighting.status, 'current');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -497,6 +498,9 @@ test('cleans sparse proposal state when reconciliation fails', async () => {
 		);
 		assert.deepEqual(await readdir(fixture.proposals), []);
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
+		const liveMetadata = await loadGeneratedMetadata(fixture.repository, 'hz/change.hz');
+		assert.equal(liveMetadata.highlighting.status, 'current');
+		assert.equal(liveMetadata.highlighting.marks?.[0]?.category, 'action');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}

@@ -476,7 +476,7 @@ export class ReconciliationService {
 		await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
 		try {
 			const snapshot = await this.captureSnapshot(repositoryPath, head, specDirectory, changes, baselinePath, workspacePath);
-			const highlightingPromise = this.generateHighlighting(workspacePath, changes);
+			const highlightingPromise = this.generateHighlighting(workspacePath, repositoryPath, changes);
 			const [generated, highlighting] = await Promise.all([
 				this.runner.run(repositoryPath, snapshot),
 				highlightingPromise
@@ -924,8 +924,14 @@ export class ReconciliationService {
 			await readFile(resolveInside(active.workspacePath, specificationPath))
 		);
 		const generated = await this.highlighter.generate(text);
+		await persistGeneratedHighlighting(repositoryPath, specificationPath, generated.marks);
 		await persistGeneratedHighlighting(active.workspacePath, specificationPath, generated.marks);
 		const artifactPath = generatedArtifactPath(specificationPath);
+		await this.copySnapshotFile(
+			resolveInside(repositoryPath, artifactPath),
+			resolveInside(active.baselinePath, artifactPath)
+		);
+		active.snapshot.fileHashes[artifactPath] = sha256(await readFile(resolveInside(repositoryPath, artifactPath)));
 		const retained = active.proposal.operations.filter((operation) => operation.path !== artifactPath);
 		const refreshed = await this.deriveMetadataOperations(
 			active.repositoryPath,
@@ -1197,11 +1203,16 @@ export class ReconciliationService {
 		return changes.flatMap((change) => change.kind === 'deleted' ? [change.path] : change.kind === 'renamed' ? [change.oldPath] : []);
 	}
 
-	private async generateHighlighting(workspacePath: string, changes: SpecificationChange[]): Promise<PreparedHighlighting[]> {
+	private async generateHighlighting(
+		workspacePath: string,
+		repositoryPath: string,
+		changes: SpecificationChange[]
+	): Promise<PreparedHighlighting[]> {
 		return Promise.all(this.currentSpecificationPaths(changes).map(async (specificationPath): Promise<PreparedHighlighting> => {
 			try {
 				const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(resolveInside(workspacePath, specificationPath)));
 				const generated = await this.highlighter.generate(text);
+				await persistGeneratedHighlighting(repositoryPath, specificationPath, generated.marks);
 				return { specificationPath, status: 'complete', model: generated.model, usage: generated.usage, marks: generated.marks };
 			} catch (error) {
 				return { specificationPath, status: 'error', message: error instanceof Error ? error.message : 'Highlighting failed.' };

@@ -320,7 +320,7 @@
 		const progressRun = startSynchronizationProgress();
 		try {
 			const proposal = await window.desktop.startSynchronization({ repositoryPath });
-			await finishSynchronizationProgress(progressRun);
+			await Promise.all([finishSynchronizationProgress(progressRun), refreshOpenMetadata()]);
 			if (progressRun === synchronizationRun && repository?.path === repositoryPath) reviewProposal = proposal;
 		} catch (error) {
 			if (progressRun === synchronizationRun) {
@@ -381,6 +381,7 @@
 				proposalId: proposal.id,
 				specificationPath
 			});
+			await refreshOpenMetadata();
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
@@ -732,16 +733,17 @@
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
 			{#if loadingReview && reviewProposal === null}
-				<aside class="synchronization-panel" aria-label="Preparing synchronization review">
+				<aside class="synchronization-panel" aria-label="Synchronization in progress">
 					<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
-						<h2>SYNCHRONIZING</h2>
 						<div class="synchronization-processes">
 							<div class="synchronization-process">
+								<span class="synchronization-label">HIGHLIGHTING</span>
 								<div class="synchronization-track" role="progressbar" aria-label="Highlighting in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(highlightingProgress)}>
 									<span class:finishing={synchronizationFinishing} style={`width: ${highlightingProgress}%`}></span>
 								</div>
 							</div>
 							<div class="synchronization-process">
+								<span class="synchronization-label">SYNCHRONIZING</span>
 								<div class="synchronization-track" role="progressbar" aria-label="Synchronization in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(synchronizationProgress)}>
 									<span class:finishing={synchronizationFinishing} style={`width: ${synchronizationProgress}%`}></span>
 								</div>
