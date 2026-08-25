@@ -20,6 +20,8 @@ import { RepositoryService } from './repository-service';
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 const SETTINGS_FILE = 'desktop-settings.json';
 
+app.setName('Huzzah');
+
 function broadcast(channel: string, payload: unknown): void {
 	for (const window of BrowserWindow.getAllWindows()) {
 		if (!window.isDestroyed()) window.webContents.send(channel, payload);
@@ -182,6 +184,7 @@ function registerDesktopIpc(): void {
 
 function createWindow(): void {
 	const window = new BrowserWindow({
+		title: 'Huzzah',
 		width: 1440,
 		height: 900,
 		minWidth: 900,

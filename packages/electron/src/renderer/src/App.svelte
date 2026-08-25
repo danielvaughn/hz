@@ -580,23 +580,25 @@
 
 <svelte:head><title>{repository ? `${repository.name} — Huzzah` : 'Huzzah'}</title></svelte:head>
 
-<main class="app-shell">
-	<header class="titlebar">
-		<div class="wordmark" aria-label="Huzzah"><span class="wordmark-mark">H</span><span class="wordmark-name">HUZZAH</span><span class="phase-label">LOCAL EDITOR</span></div>
-		<div class="repository-identity">
-			{#if repository}<span class="status-dot" aria-hidden="true"></span><div><strong>{repository.name}</strong><span>{repository.path}</span></div>{:else}<span>NO REPOSITORY OPEN</span>{/if}
-		</div>
-		<div class="repository-actions">
-			{#if repository}<button class="project-button new-file-button" onclick={showNewFile}>+ NEW FILE</button>{/if}
-			{#if repository && projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
-			{#if repository}<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}{#if specificationChanges.length > 0}<span>{specificationChanges.length}</span>{/if}</button>{/if}
-			{#if repository}<button class="close-repository-button" onclick={closeRepository}>CLOSE</button>{/if}
-			<button class="open-button" onclick={chooseRepository} disabled={loadingRepository}>
-				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h5l1.6 2h8.4v7.3a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.5Zm0 2h15M4.5 5.5V4.2c0-.4.3-.7.7-.7h4.1l1.5 2" /></svg>
-				{loadingRepository ? 'OPENING…' : 'OPEN REPOSITORY'}<kbd>{shortcutKey}O</kbd>
+<main class:has-header={repository !== null} class="app-shell">
+	{#if repository}
+		<header class="titlebar">
+			<button
+				class="repository-identity"
+				onclick={chooseRepository}
+				disabled={loadingRepository}
+				aria-label={`Open another repository. Current repository: ${repository.name}, ${repository.path}`}
+			>
+				<strong>{repository.name}</strong><span>{repository.path}</span>
 			</button>
-		</div>
-	</header>
+			<div class="repository-actions">
+				<button class="project-button new-file-button" onclick={showNewFile}>+ NEW FILE</button>
+				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
+				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}{#if specificationChanges.length > 0}<span>{specificationChanges.length}</span>{/if}</button>
+				<button class="close-repository-button" onclick={closeRepository}>CLOSE</button>
+			</div>
+		</header>
+	{/if}
 
 	{#if repositoryState.status === 'ready' && repository}
 		<div class:review-open={reviewProposal !== null} class="workspace">

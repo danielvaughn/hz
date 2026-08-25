@@ -53,89 +53,58 @@ button:focus-visible,
 
 .app-shell {
   display: grid;
-  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   height: 100%;
   background: var(--void);
 }
+.app-shell.has-header {
+  grid-template-rows: 52px minmax(0, 1fr);
+}
 .titlebar {
   display: grid;
-  grid-template-columns: minmax(275px, 1fr) minmax(240px, auto) minmax(
-      275px,
-      1fr
-    );
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: stretch;
   border-bottom: 1px solid var(--line);
   background: #10110f;
 }
-.wordmark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 18px;
-  min-width: 0;
-}
-.wordmark-mark {
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  color: #171713;
-  background: var(--accent);
-  font: 800 14px/1 var(--font-mono);
-  transform: rotate(-2deg);
-}
-.wordmark-name {
-  font: 700 12px/1 var(--font-mono);
-  letter-spacing: 0.17em;
-}
-.phase-label {
-  margin-left: 6px;
-  padding-left: 15px;
-  border-left: 1px solid var(--line);
-  color: var(--text-muted);
-  font: 600 8px/1 var(--font-mono);
-  letter-spacing: 0.14em;
-}
 .repository-identity {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  min-width: 0;
-  padding: 0 24px;
-  border-inline: 1px solid var(--line-soft);
-  color: var(--text-muted);
-  font: 600 8px/1 var(--font-mono);
-  letter-spacing: 0.12em;
-}
-.repository-identity div {
-  display: flex;
-  align-items: baseline;
+  justify-content: flex-start;
   gap: 10px;
   min-width: 0;
+  padding: 0 18px;
+  border: 0;
+  border-right: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: 600 8px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-align: left;
+}
+.repository-identity:hover:not(:disabled) {
+  background: var(--panel-hover);
+}
+.repository-identity:disabled {
+  cursor: wait;
+  opacity: 0.55;
 }
 .repository-identity strong {
+  flex: 0 0 auto;
   color: var(--text);
   font-size: 10px;
   letter-spacing: 0.04em;
 }
-.repository-identity div span {
-  max-width: 280px;
+.repository-identity span {
+  max-width: min(45vw, 520px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
   font-size: 8px;
   letter-spacing: 0;
-}
-.status-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: #829b62;
-  box-shadow: 0 0 0 3px rgba(130, 155, 98, 0.1);
 }
 .repository-actions {
   justify-self: end;
@@ -185,37 +154,6 @@ button:focus-visible,
   color: #17140e;
   font-size: 8px;
   letter-spacing: 0;
-}
-.open-button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 100%;
-  padding: 0 18px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: 650 9px/1 var(--font-mono);
-  letter-spacing: 0.08em;
-  transition:
-    color 160ms ease,
-    background 160ms ease;
-}
-.open-button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--panel-hover);
-}
-.open-button:disabled {
-  cursor: wait;
-  opacity: 0.55;
-}
-.open-button svg {
-  width: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.25;
 }
 .close-repository-button {
   height: 100%;
@@ -1502,10 +1440,9 @@ body.review-resizing { cursor: col-resize; user-select: none; }
 
 @media (max-width: 1050px) {
   .titlebar {
-    grid-template-columns: 275px 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
-  .repository-identity div span,
-  .phase-label {
+  .repository-identity span {
     display: none;
   }
   .workspace {
