@@ -28,6 +28,16 @@ const desktop: DesktopApi = Object.freeze({
   readFile: (path) => ipcRenderer.invoke("repository:read-file", path),
   createFile: (request) =>
     ipcRenderer.invoke("repository:create-file", request),
+  createDirectory: (request) =>
+    ipcRenderer.invoke("repository:create-directory", request),
+  renameFile: (request) =>
+    ipcRenderer.invoke("repository:rename-file", request),
+  deleteFile: (request) =>
+    ipcRenderer.invoke("repository:delete-file", request),
+  revealFile: (path) => ipcRenderer.invoke("repository:reveal-file", path),
+  copyPath: (request) => ipcRenderer.invoke("repository:copy-path", request),
+  showRepositoryContextMenu: (request) =>
+    ipcRenderer.invoke("repository:show-context-menu", request),
   writeFile: (request) => ipcRenderer.invoke("repository:write-file", request),
   getProjectState: () => ipcRenderer.invoke("project:get-state"),
   initializeProject: () => ipcRenderer.invoke("project:initialize"),

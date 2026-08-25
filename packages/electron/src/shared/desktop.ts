@@ -48,6 +48,42 @@ export type CreateFileRequest = {
   path: string;
 };
 
+export type CreateDirectoryRequest = {
+  repositoryPath: string;
+  path: string;
+};
+
+export type RenameFileRequest = {
+  repositoryPath: string;
+  path: string;
+  name: string;
+};
+
+export type DeleteFileRequest = {
+  repositoryPath: string;
+  path: string;
+};
+
+export type CopyPathRequest = {
+  path: string;
+  kind: "absolute" | "relative";
+};
+
+export type RepositoryContextMenuRequest = {
+  path: string;
+  type: RepositoryTreeNode["type"];
+};
+
+export type RepositoryContextMenuAction =
+  | "new-file"
+  | "new-folder"
+  | "open"
+  | "reveal"
+  | "copy-path"
+  | "copy-relative-path"
+  | "rename"
+  | "delete";
+
 export type RepositoryChange =
   | { repositoryPath: string; kind: "tree"; tree: RepositoryTreeNode[] }
   | {
@@ -299,6 +335,14 @@ export type DesktopApi = Readonly<{
   createFile: (
     request: CreateFileRequest,
   ) => Promise<Extract<FilePreview, { kind: "text" }>>;
+  createDirectory: (request: CreateDirectoryRequest) => Promise<string>;
+  renameFile: (request: RenameFileRequest) => Promise<string>;
+  deleteFile: (request: DeleteFileRequest) => Promise<void>;
+  revealFile: (path: string) => Promise<void>;
+  copyPath: (request: CopyPathRequest) => Promise<void>;
+  showRepositoryContextMenu: (
+    request: RepositoryContextMenuRequest,
+  ) => Promise<RepositoryContextMenuAction | null>;
   writeFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   onRepositoryChange: (
     listener: (change: RepositoryChange) => void,

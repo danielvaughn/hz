@@ -1,14 +1,17 @@
 import { watch, type FSWatcher } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import type {
 	CreateFileRequest,
+	CreateDirectoryRequest,
+	DeleteFileRequest,
 	FilePreview,
 	Repository,
 	RepositoryChange,
 	RepositoryState,
 	RepositoryTreeNode,
+	RenameFileRequest,
 	SaveFileRequest,
 	SaveFileResult
 } from '../shared/desktop.ts';
@@ -127,28 +130,24 @@ export class RepositoryService {
 	}
 
 	async createFile(request: CreateFileRequest): Promise<Extract<FilePreview, { kind: 'text' }>> {
-		if (!this.rootPath || request.repositoryPath !== this.rootPath) {
-			throw new Error('The repository changed before this file could be created.');
-		}
+		const root = this.assertCurrentRepository(request.repositoryPath, 'created');
 		const path = request.path.trim().split('\\').join('/');
 		if (!path || path.endsWith('/')) throw new Error('Enter a file path including its name.');
 		const parts = path.split('/');
-		if (parts.some((part) => part === '.git' || part === 'node_modules')) {
-			throw new Error('Files cannot be created in protected repository directories.');
-		}
+		this.assertMutableParts(parts);
 		if (parts.at(-1)?.startsWith('.huzzah-save-')) {
 			throw new Error('That file name is reserved for Huzzah saves.');
 		}
 
 		const target = this.resolveRepositoryPath(path);
-		const normalizedPath = relative(this.rootPath, target).split(sep).join('/');
+		const normalizedPath = relative(root, target).split(sep).join('/');
 		if (!normalizedPath) throw new Error('Enter a file path including its name.');
 		if (!TEXT_EXTENSIONS.has(extname(normalizedPath).toLowerCase())) {
 			throw new Error('Only supported text file types can be created in Huzzah.');
 		}
 		const parent = dirname(target);
 		let existingAncestor = parent;
-		while (existingAncestor !== this.rootPath) {
+		while (existingAncestor !== root) {
 			try {
 				await lstat(existingAncestor);
 				break;
@@ -169,7 +168,7 @@ export class RepositoryService {
 		if (!this.isInsideRepository(canonicalParent)) {
 			throw new Error('The requested file resolves outside the repository.');
 		}
-		const canonicalParts = relative(this.rootPath, canonicalParent).split(sep);
+		const canonicalParts = relative(root, canonicalParent).split(sep);
 		if (canonicalParts.some((part) => part === '.git' || part === 'node_modules')) {
 			throw new Error('Files cannot be created in protected repository directories.');
 		}
@@ -185,6 +184,75 @@ export class RepositoryService {
 		if (preview.kind !== 'text') throw new Error('The new file type is not editable.');
 		this.onFilesystemSettled(0);
 		return preview;
+	}
+
+	async createDirectory(request: CreateDirectoryRequest): Promise<string> {
+		this.assertCurrentRepository(request.repositoryPath, 'created');
+		const path = request.path.trim().split('\\').join('/').replace(/\/+$/, '');
+		if (!path) throw new Error('Enter a folder path.');
+		const parts = path.split('/');
+		this.assertMutableParts(parts);
+		const target = this.resolveRepositoryPath(path);
+		const normalizedPath = relative(this.rootPath!, target).split(sep).join('/');
+		if (!normalizedPath) throw new Error('The repository root already exists.');
+		await this.assertSafeParent(target);
+		try {
+			await mkdir(target, { recursive: false });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+				throw new Error('A file or directory already exists at that path.');
+			}
+			throw error;
+		}
+		this.onFilesystemSettled(0);
+		return normalizedPath;
+	}
+
+	async renameFile(request: RenameFileRequest): Promise<string> {
+		this.assertCurrentRepository(request.repositoryPath, 'renamed');
+		const name = request.name.trim();
+		if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+			throw new Error('Enter a file name without path separators.');
+		}
+		this.assertMutableParts([name]);
+		if (name.startsWith('.huzzah-save-')) throw new Error('That file name is reserved for Huzzah saves.');
+
+		const source = this.resolveRepositoryPath(request.path);
+		await this.assertSafeParent(source);
+		const sourceInfo = await lstat(source);
+		if (sourceInfo.isDirectory()) throw new Error('Only files can be renamed from this menu.');
+		const target = join(dirname(source), name);
+		const nextPath = relative(this.rootPath!, target).split(sep).join('/');
+		this.assertMutableParts(nextPath.split('/'));
+		if (target === source) return nextPath;
+		try {
+			await lstat(target);
+			throw new Error('A file or directory with that name already exists.');
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+		}
+		await rename(source, target);
+		this.onFilesystemSettled(0);
+		return nextPath;
+	}
+
+	async deleteFile(request: DeleteFileRequest): Promise<void> {
+		this.assertCurrentRepository(request.repositoryPath, 'deleted');
+		const target = this.resolveRepositoryPath(request.path);
+		this.assertMutableParts(relative(this.rootPath!, target).split(sep));
+		await this.assertSafeParent(target);
+		const info = await lstat(target);
+		if (info.isDirectory()) throw new Error('Only files can be deleted from this menu.');
+		await unlink(target);
+		this.onFilesystemSettled(0);
+	}
+
+	async absoluteFilePath(path: string): Promise<string> {
+		const target = this.resolveRepositoryPath(path);
+		await this.assertSafeParent(target);
+		const info = await lstat(target);
+		if (info.isDirectory()) throw new Error('The selected path is not a file.');
+		return target;
 	}
 
 	async writeFile(request: SaveFileRequest): Promise<SaveFileResult> {
@@ -229,6 +297,31 @@ export class RepositoryService {
 		} catch {
 			return {};
 		}
+	}
+
+	private assertCurrentRepository(repositoryPath: string, action: string): string {
+		if (!this.rootPath || repositoryPath !== this.rootPath) {
+			throw new Error(`The repository changed before this item could be ${action}.`);
+		}
+		return this.rootPath;
+	}
+
+	private assertMutableParts(parts: string[]): void {
+		if (parts.some((part) => !part || part === '.' || part === '..')) {
+			throw new Error('The requested path is not a valid repository path.');
+		}
+		if (parts.some((part) => part === '.git' || part === 'node_modules')) {
+			throw new Error('Items cannot be changed in protected repository directories.');
+		}
+	}
+
+	private async assertSafeParent(target: string): Promise<void> {
+		const canonicalParent = await realpath(dirname(target));
+		if (!this.isInsideRepository(canonicalParent)) {
+			throw new Error('The requested path resolves outside the repository.');
+		}
+		const parts = relative(this.rootPath!, canonicalParent).split(sep).filter(Boolean);
+		if (parts.length > 0) this.assertMutableParts(parts);
 	}
 
 	private async listDirectory(root: string, directory = root): Promise<RepositoryTreeNode[]> {

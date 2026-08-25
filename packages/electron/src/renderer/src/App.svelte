@@ -61,8 +61,16 @@
 	let newFilePath = $state('');
 	let newFileError = $state('');
 	let creatingFile = $state(false);
+	let newFolderOpen = $state(false);
+	let newFolderPath = $state('');
+	let newFolderError = $state('');
+	let creatingFolder = $state(false);
+	let renameFileOpen = $state(false);
+	let renameFilePath = $state('');
+	let renameFileName = $state('');
+	let renameFileError = $state('');
+	let renamingFile = $state(false);
 	let commandPaletteOpen = $state(false);
-	let fileMenu = $state<{ path: string; x: number; y: number } | null>(null);
 	let metadataRequest = 0;
 	let synchronizationFrame: number | undefined;
 	let synchronizationRun = 0;
@@ -245,17 +253,18 @@
 		}
 	}
 
-	function suggestedFilePath(): string {
+	function suggestedFilePath(directory?: string): string {
+		if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.hz`;
 		if (projectState?.config.status === 'ready' && projectState.config.specifications.length === 0) {
 			return `${projectState.config.specDirectory}/untitled.hz`;
 		}
-		const directory = activePath?.split('/').slice(0, -1).join('/') ?? '';
+		const activeDirectory = activePath?.split('/').slice(0, -1).join('/') ?? '';
 		const extension = activePath?.toLowerCase().endsWith('.hz') ? '.hz' : '.txt';
-		return `${directory ? `${directory}/` : ''}untitled${extension}`;
+		return `${activeDirectory ? `${activeDirectory}/` : ''}untitled${extension}`;
 	}
 
-	function showNewFile(): void {
-		newFilePath = suggestedFilePath();
+	function showNewFile(directory?: string): void {
+		newFilePath = suggestedFilePath(directory);
 		newFileError = '';
 		newFileOpen = true;
 		void tick().then(() => {
@@ -263,6 +272,37 @@
 			input?.focus();
 			input?.select();
 		});
+	}
+
+	function showNewFolder(directory: string): void {
+		newFolderPath = `${directory ? `${directory}/` : ''}new-folder`;
+		newFolderError = '';
+		newFolderOpen = true;
+		void tick().then(() => {
+			const input = document.querySelector<HTMLInputElement>('#new-folder-path');
+			input?.focus();
+			input?.select();
+		});
+	}
+
+	async function submitNewFolder(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (!repository || creatingFolder || !newFolderPath.trim()) return;
+		creatingFolder = true;
+		newFolderError = '';
+		try {
+			const path = await window.desktop.createDirectory({
+				repositoryPath: repository.path,
+				path: newFolderPath
+			});
+			expandedPaths = new Set([...expandedPaths, path]);
+			showAllFiles = true;
+			newFolderOpen = false;
+		} catch (error) {
+			newFolderError = errorMessage(error);
+		} finally {
+			creatingFolder = false;
+		}
 	}
 
 	async function submitNewFile(event: SubmitEvent): Promise<void> {
@@ -418,7 +458,6 @@
 
 	async function regenerateHighlighting(path: string): Promise<void> {
 		if (!repository || !isSpecification(path)) return;
-		fileMenu = null;
 		commandPaletteOpen = false;
 		const tab = tabs.find((candidate) => candidate.path === path);
 		if (!tab || tab.preview?.kind !== 'text' || tab.conflict !== undefined) return;
@@ -444,36 +483,91 @@
 		}
 	}
 
-	async function regenerateFromFileMenu(path: string): Promise<void> {
-		fileMenu = null;
-		let tab = tabs.find((candidate) => candidate.path === path);
-		if (!tab) {
-			const node = findFileNode(repository?.tree ?? [], path);
-			if (!node) return;
-			await openFile(node);
-			tab = tabs.find((candidate) => candidate.path === path);
-		}
-		if (tab) {
-			activePath = path;
-			await regenerateHighlighting(path);
-		}
-	}
-
-	function findFileNode(nodes: RepositoryTreeNode[], path: string): RepositoryTreeNode | null {
-		for (const node of nodes) {
-			if (node.type === 'file' && node.path === path) return node;
-			if (node.type === 'directory') {
-				const match = findFileNode(node.children ?? [], path);
-				if (match) return match;
-			}
-		}
-		return null;
-	}
-
-	function openFileMenu(event: MouseEvent, node: RepositoryTreeNode): void {
-		if (node.type !== 'file') return;
+	async function openRepositoryContextMenu(event: MouseEvent, node: RepositoryTreeNode): Promise<void> {
 		event.preventDefault();
-		fileMenu = { path: node.path, x: event.clientX, y: event.clientY };
+		try {
+			const action = await window.desktop.showRepositoryContextMenu({ path: node.path, type: node.type });
+			switch (action) {
+				case 'new-file': showNewFile(node.path); break;
+				case 'new-folder': showNewFolder(node.path); break;
+				case 'open': await openFile(node); break;
+				case 'reveal': await revealFile(node.path); break;
+				case 'copy-path': await copyPath(node.path, 'absolute'); break;
+				case 'copy-relative-path': await copyPath(node.path, 'relative'); break;
+				case 'rename': showRenameFile(node.path); break;
+				case 'delete': await deleteFile(node.path); break;
+			}
+		} catch (error) {
+			window.alert(errorMessage(error));
+		}
+	}
+
+	async function revealFile(path: string): Promise<void> {
+		try { await window.desktop.revealFile(path); } catch (error) { window.alert(errorMessage(error)); }
+	}
+
+	async function copyPath(path: string, kind: 'absolute' | 'relative'): Promise<void> {
+		try { await window.desktop.copyPath({ path, kind }); } catch (error) { window.alert(errorMessage(error)); }
+	}
+
+	function showRenameFile(path: string): void {
+		renameFilePath = path;
+		renameFileName = path.split('/').at(-1) ?? path;
+		renameFileError = '';
+		renameFileOpen = true;
+		void tick().then(() => {
+			const input = document.querySelector<HTMLInputElement>('#rename-file-name');
+			input?.focus();
+			input?.select();
+		});
+	}
+
+	async function submitRenameFile(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (!repository || renamingFile || !renameFileName.trim()) return;
+		const originalPath = renameFilePath;
+		renamingFile = true;
+		renameFileError = '';
+		try {
+			const nextPath = await window.desktop.renameFile({
+				repositoryPath: repository.path,
+				path: originalPath,
+				name: renameFileName
+			});
+			tabs = tabs.map((tab) => tab.path === originalPath ? {
+				...tab,
+				path: nextPath,
+				name: nextPath.split('/').at(-1) ?? nextPath,
+				preview: tab.preview ? { ...tab.preview, path: nextPath } : undefined,
+				metadata: undefined,
+				highlighting: undefined
+			} : tab);
+			if (activePath === originalPath) activePath = nextPath;
+			renameFileOpen = false;
+		} catch (error) {
+			renameFileError = errorMessage(error);
+		} finally {
+			renamingFile = false;
+		}
+	}
+
+	async function deleteFile(path: string): Promise<void> {
+		if (!repository) return;
+		const tabIndex = tabs.findIndex((tab) => tab.path === path);
+		const tab = tabs[tabIndex];
+		if (tab?.saving) {
+			window.alert('A file save is still in progress. Try again when it finishes.');
+			return;
+		}
+		if (tab && !confirmDiscardChanges(`and delete ${tab.name}`, [tab])) return;
+		if (!window.confirm(`Delete ${path}? This cannot be undone.`)) return;
+		try {
+			await window.desktop.deleteFile({ repositoryPath: repository.path, path });
+			tabs = tabs.filter((candidate) => candidate.path !== path);
+			if (activePath === path) activePath = tabs[Math.min(tabIndex, tabs.length - 1)]?.path ?? null;
+		} catch (error) {
+			window.alert(errorMessage(error));
+		}
 	}
 
 	async function refreshOpenMetadata(): Promise<void> {
@@ -630,17 +724,17 @@
 		const handleKeydown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape' && commandPaletteOpen) { commandPaletteOpen = false; return; }
 			if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
-				event.preventDefault(); commandPaletteOpen = true; fileMenu = null; return;
+				event.preventDefault(); commandPaletteOpen = true; return;
 			}
 			if (event.key === 'Escape' && newFileOpen) { newFileOpen = false; return; }
+			if (event.key === 'Escape' && newFolderOpen) { newFolderOpen = false; return; }
+			if (event.key === 'Escape' && renameFileOpen) { renameFileOpen = false; return; }
 			if (event.key === 'Escape' && reviewProposal) { void rejectReview(); return; }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void chooseRepository(); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && activePath) { event.preventDefault(); void saveTab(activePath); }
 		};
-		const closeFileMenu = () => { fileMenu = null; };
 		window.addEventListener('keydown', handleKeydown);
-		window.addEventListener('click', closeFileMenu);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
 		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
@@ -655,7 +749,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); window.removeEventListener('keydown', handleKeydown); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 
@@ -684,13 +778,13 @@
 			<aside class="sidebar">
 				<nav class="file-navigator" aria-label="Repository files">
 					<div class="file-navigator-toolbar">
-						<button class="new-file-button" onclick={showNewFile} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
+						<button class="new-file-button" onclick={() => showNewFile()} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
 						{#if hasSpecifications}<button class="file-filter-button" aria-pressed={showAllFiles} aria-label={showAllFiles ? 'Show only .hz files' : 'Show all repository files'} onclick={() => showAllFiles = !showAllFiles}>{showAllFiles ? '.HZ ONLY' : 'SHOW ALL'}</button>{/if}
 					</div>
 					<div class="file-tree">
 						{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
 							{#each visibleNodes as node (node.path)}
-								<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => openFileMenu(event, node)} title={node.path}>
+								<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node)} title={node.path}>
 									{#if node.type === 'directory'}<svg class:expanded={expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
 									<span class="tree-name">{node.name}</span>
 								</button>
@@ -766,12 +860,6 @@
 	{/if}
 </main>
 
-{#if fileMenu}
-	<div class="file-context-menu" style={`left: ${Math.min(fileMenu.x, window.innerWidth - 250)}px; top: ${Math.min(fileMenu.y, window.innerHeight - 70)}px`} role="menu">
-		<button role="menuitem" disabled={!isSpecification(fileMenu.path)} onclick={() => regenerateFromFileMenu(fileMenu!.path)}>REGENERATE HIGHLIGHTING</button>
-	</div>
-{/if}
-
 {#if commandPaletteOpen}
 	<div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) commandPaletteOpen = false; }}>
 		<div class="command-palette" role="dialog" aria-modal="true" aria-label="Command palette">
@@ -792,6 +880,34 @@
 				<input id="new-file-path" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
 				{#if newFileError}<p class="new-file-error" role="alert">{newFileError}</p>{:else}<p>Missing parent directories will be created automatically.</p>{/if}
 				<footer><button type="button" onclick={() => newFileOpen = false} disabled={creatingFile}>CANCEL</button><button class="primary" type="submit" disabled={creatingFile || !newFilePath.trim()}>{creatingFile ? 'CREATING…' : 'CREATE FILE'}</button></footer>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if newFolderOpen}
+	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !creatingFolder) newFolderOpen = false; }}>
+		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-folder-title">
+			<form onsubmit={submitNewFolder}>
+				<header><div><span>FILES / CREATE</span><h2 id="new-folder-title">New folder</h2></div><button type="button" aria-label="Close new folder dialog" onclick={() => newFolderOpen = false} disabled={creatingFolder}>×</button></header>
+				<label for="new-folder-path">PATH RELATIVE TO REPOSITORY</label>
+				<input id="new-folder-path" bind:value={newFolderPath} spellcheck="false" autocomplete="off" disabled={creatingFolder} />
+				{#if newFolderError}<p class="new-file-error" role="alert">{newFolderError}</p>{:else}<p>The new folder will be created inside the selected folder.</p>{/if}
+				<footer><button type="button" onclick={() => newFolderOpen = false} disabled={creatingFolder}>CANCEL</button><button class="primary" type="submit" disabled={creatingFolder || !newFolderPath.trim()}>{creatingFolder ? 'CREATING…' : 'CREATE FOLDER'}</button></footer>
+			</form>
+		</div>
+	</div>
+{/if}
+
+{#if renameFileOpen}
+	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !renamingFile) renameFileOpen = false; }}>
+		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-file-title">
+			<form onsubmit={submitRenameFile}>
+				<header><div><span>FILES / RENAME</span><h2 id="rename-file-title">Rename file</h2></div><button type="button" aria-label="Close rename file dialog" onclick={() => renameFileOpen = false} disabled={renamingFile}>×</button></header>
+				<label for="rename-file-name">NEW FILE NAME</label>
+				<input id="rename-file-name" bind:value={renameFileName} spellcheck="false" autocomplete="off" disabled={renamingFile} />
+				{#if renameFileError}<p class="new-file-error" role="alert">{renameFileError}</p>{:else}<p>{renameFilePath}</p>{/if}
+				<footer><button type="button" onclick={() => renameFileOpen = false} disabled={renamingFile}>CANCEL</button><button class="primary" type="submit" disabled={renamingFile || !renameFileName.trim()}>{renamingFile ? 'RENAMING…' : 'RENAME'}</button></footer>
 			</form>
 		</div>
 	</div>

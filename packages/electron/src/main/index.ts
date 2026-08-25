@@ -1,16 +1,22 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type {
 	CreateFileRequest,
+	CreateDirectoryRequest,
 	ApproveSynchronizationRequest,
+	CopyPathRequest,
+	DeleteFileRequest,
+	RepositoryContextMenuAction,
+	RepositoryContextMenuRequest,
 	RepositoryChange,
 	RepositoryState,
 	SaveFileRequest,
 	HuzzahProjectState,
 	RegenerateHighlightingRequest,
+	RenameFileRequest,
 	RejectSynchronizationRequest,
 	RetryProposalHighlightingRequest,
 	StartSynchronizationRequest
@@ -106,6 +112,30 @@ function isCreateFileRequest(value: unknown): value is CreateFileRequest {
 	return typeof request.repositoryPath === 'string' && typeof request.path === 'string';
 }
 
+function isRepositoryPathRequest(value: unknown): value is CreateDirectoryRequest | DeleteFileRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<CreateDirectoryRequest>;
+	return typeof request.repositoryPath === 'string' && typeof request.path === 'string';
+}
+
+function isRenameFileRequest(value: unknown): value is RenameFileRequest {
+	if (!isRepositoryPathRequest(value)) return false;
+	return typeof (value as Partial<RenameFileRequest>).name === 'string';
+}
+
+function isCopyPathRequest(value: unknown): value is CopyPathRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<CopyPathRequest>;
+	return typeof request.path === 'string' && (request.kind === 'absolute' || request.kind === 'relative');
+}
+
+function isRepositoryContextMenuRequest(value: unknown): value is RepositoryContextMenuRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<RepositoryContextMenuRequest>;
+	return typeof request.path === 'string' && !!request.path &&
+		(request.type === 'file' || request.type === 'directory');
+}
+
 function isRegenerateHighlightingRequest(value: unknown): value is RegenerateHighlightingRequest {
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RegenerateHighlightingRequest>;
@@ -176,6 +206,59 @@ function registerDesktopIpc(): void {
 			throw new Error('A valid new file request is required.');
 		}
 		return repositoryService.createFile(request);
+	});
+	ipcMain.handle('repository:create-directory', (_event, request: unknown) => {
+		if (!isRepositoryPathRequest(request) || request.path.trim().length === 0) {
+			throw new Error('A valid new folder request is required.');
+		}
+		return repositoryService.createDirectory(request);
+	});
+	ipcMain.handle('repository:rename-file', (_event, request: unknown) => {
+		if (!isRenameFileRequest(request) || !request.path || !request.name.trim()) {
+			throw new Error('A valid file rename request is required.');
+		}
+		return repositoryService.renameFile(request);
+	});
+	ipcMain.handle('repository:delete-file', (_event, request: unknown) => {
+		if (!isRepositoryPathRequest(request) || !request.path) {
+			throw new Error('A valid file deletion request is required.');
+		}
+		return repositoryService.deleteFile(request);
+	});
+	ipcMain.handle('repository:reveal-file', async (_event, path: unknown) => {
+		if (typeof path !== 'string' || !path) throw new Error('A file path is required.');
+		shell.showItemInFolder(await repositoryService.absoluteFilePath(path));
+	});
+	ipcMain.handle('repository:copy-path', async (_event, request: unknown) => {
+		if (!isCopyPathRequest(request) || !request.path) throw new Error('A valid path copy request is required.');
+		const text = request.kind === 'relative'
+			? request.path
+			: await repositoryService.absoluteFilePath(request.path);
+		clipboard.writeText(text);
+	});
+	ipcMain.handle('repository:show-context-menu', (event, request: unknown) => {
+		if (!isRepositoryContextMenuRequest(request)) throw new Error('A valid repository item is required.');
+		const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+		return new Promise<RepositoryContextMenuAction | null>((resolve) => {
+			let selectedAction: RepositoryContextMenuAction | null = null;
+			const select = (action: RepositoryContextMenuAction) => { selectedAction = action; };
+			const template: MenuItemConstructorOptions[] = request.type === 'directory'
+				? [
+						{ label: 'New File', click: () => select('new-file') },
+						{ label: 'New Folder', click: () => select('new-folder') }
+					]
+				: [
+						{ label: 'Open', click: () => select('open') },
+						{ label: 'Reveal in Finder', click: () => select('reveal') },
+						{ type: 'separator' },
+						{ label: 'Copy Path', click: () => select('copy-path') },
+						{ label: 'Copy Relative Path', click: () => select('copy-relative-path') },
+						{ type: 'separator' },
+						{ label: 'Rename', click: () => select('rename') },
+						{ label: 'Delete', click: () => select('delete') }
+					];
+			Menu.buildFromTemplate(template).popup({ window, callback: () => resolve(selectedAction) });
+		});
 	});
 	ipcMain.handle('repository:write-file', (_event, request: unknown) => {
 		if (!isSaveFileRequest(request) || request.path.length === 0) {

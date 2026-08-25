@@ -33,3 +33,9 @@
 [x] I can't use tabs in the codemirror editor; fix it. I know about the consequences and I'm okay with it.
 [x] while it's syncing, there's a bunch of little labels (preparing review, inspecting changed blah blah). only say "synchronizing" and show the loaders. that's it.
 [x] I made a totally valid edit to a pseudocode file and then pressed sync. got "The reconciler did not map meaningful line 6 of hz/main.hz.". the repo is ~/code/experiments/hztest if that helps
+
+## more file nav
+
+- we need right click (ctrl click) context menus
+  - [x] right click on folder: options should be "new file" and "new folder"
+  - [x] right click on file: options should be "open, reveal in finder, copy path, copy relative path, rename, delete"
