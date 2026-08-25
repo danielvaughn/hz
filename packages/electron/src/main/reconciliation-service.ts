@@ -79,6 +79,8 @@ export type ModelFileOperation = {
 
 export type ModelReconciliation = {
 	summary: string;
+	commitMessage: string;
+	commitDescription: string;
 	assumptions: string[];
 	warnings: string[];
 	operations: ModelFileOperation[];
@@ -239,8 +241,14 @@ function jsonCandidates(value: string): string[] {
 
 function validateReconciliationValue(parsed: unknown): ModelReconciliation {
 	if (!isRecord(parsed) || typeof parsed.summary !== 'string' || !parsed.summary.trim() ||
+		typeof parsed.commitMessage !== 'string' || !parsed.commitMessage.trim() ||
+		typeof parsed.commitDescription !== 'string' || !parsed.commitDescription.trim() ||
 		!Array.isArray(parsed.operations)) {
 		throw new Error('The reconciler returned an invalid proposal.');
+	}
+	const commitMessage = parsed.commitMessage.trim();
+	if (commitMessage.includes('\n') || commitMessage.includes('\r') || commitMessage.length > 72) {
+		throw new Error('The reconciler returned an invalid commit message.');
 	}
 	const operations = parsed.operations.map((value): ModelFileOperation => {
 		if (!isRecord(value) || !['create', 'modify', 'rename', 'delete'].includes(String(value.kind)) ||
@@ -267,6 +275,8 @@ function validateReconciliationValue(parsed: unknown): ModelReconciliation {
 	});
 	return {
 		summary: parsed.summary.trim(),
+		commitMessage,
+		commitDescription: parsed.commitDescription.trim(),
 		assumptions: nonEmptyStrings(parsed.assumptions, 'assumptions'),
 		warnings: nonEmptyStrings(parsed.warnings, 'warnings'),
 		operations,
@@ -304,7 +314,7 @@ async function promptWithTimeout(session: AgentSession, prompt: string): Promise
 function correctionPrompt(error: unknown): string {
 	return `Your previous response could not be accepted because ${error instanceof Error ? error.message : 'it was invalid'}
 
-Return the complete reconciliation proposal again as exactly one valid JSON object. Do not include commentary, analysis, or Markdown fences. Preserve the required summary, assumptions, warnings, and operations with complete file content.`;
+Return the complete reconciliation proposal again as exactly one valid JSON object. Do not include commentary, analysis, or Markdown fences. Preserve the required summary, commitMessage, commitDescription, assumptions, warnings, and operations with complete file content.`;
 }
 
 function mappingPrompt(snapshot: ReconciliationSnapshot, proposal: ModelReconciliation): string {
@@ -356,7 +366,9 @@ Inspect the current repository using your read, grep, find, and ls tools. The cu
 
 Return only one valid JSON object with this exact shape. Do not include commentary, analysis, or Markdown fences:
 {
-  "summary": "concise description",
+  "summary": "concise review summary",
+  "commitMessage": "Short imperative subject",
+  "commitDescription": "A fuller explanation of what changed and why.",
   "assumptions": ["meaningful assumption"],
   "warnings": ["review warning"],
   "operations": [
@@ -365,6 +377,8 @@ Return only one valid JSON object with this exact shape. Do not include commenta
 }
 
 Rules:
+- Make commitMessage an imperative commit subject of at most 72 characters with no trailing period.
+- Make commitDescription one to three useful sentences that add detail rather than repeating commitMessage.
 - Read every changed specification and inspect the source that currently implements it before deciding what to change.
 - Every operation is relative to the current working tree.
 - Propose source operations only. Never target specifications, .git, ignored files, .huzzah/config.json, or .huzzah/generated.
@@ -512,7 +526,8 @@ export class ReconciliationService {
 				warnings: [...generated.warnings, ...highlightWarnings],
 				model: generated.model,
 				usage: this.combinedUsage(generated.usage, highlighting),
-				commitMessage: this.commitMessage(generated.summary),
+				commitMessage: generated.commitMessage,
+				commitDescription: generated.commitDescription,
 				operations: [...sourceOperations, ...metadataOperations],
 				mappings: generated.mappings,
 				highlighting: highlighting.map(({ marks: _marks, ...result }) => result)
@@ -1502,8 +1517,4 @@ export class ReconciliationService {
 		return Buffer.from(result.stdout);
 	}
 
-	private commitMessage(summary: string): string {
-		const firstLine = summary.split(/\r?\n/, 1)[0].trim().replace(/[.!?]+$/, '');
-		return firstLine.length <= 72 ? firstLine : `${firstLine.slice(0, 69).trimEnd()}…`;
-	}
 }

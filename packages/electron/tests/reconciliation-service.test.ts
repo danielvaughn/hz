@@ -87,6 +87,8 @@ async function repositoryFixture(): Promise<{ root: string; repository: string; 
 function readyResult(): ReconciliationRunResult {
 	return {
 		summary: 'Update the implementation for the changed value.',
+		commitMessage: 'Update exported value',
+		commitDescription: 'Synchronize the implementation with the revised value specification while preserving the public API.',
 		assumptions: ['The exported API remains stable.'],
 		warnings: [],
 		model,
@@ -515,6 +517,8 @@ test('parses the structured response without fixture-specific contracts', () => 
 	const json = JSON.stringify(response);
 	const parsed = parseReconciliationResponse(`I inspected the repository.\n\n\`\`\`json\n${json}\n\`\`\``);
 	assert.equal(parsed.summary, 'Update the implementation for the changed value.');
+	assert.equal(parsed.commitMessage, 'Update exported value');
+	assert.match(parsed.commitDescription, /revised value specification/);
 	assert.equal(parsed.operations.length, 4);
 	assert.match(parsed.operations[1].content ?? '', /nested: true/);
 	assert.equal(parsed.mappings.length, 0);

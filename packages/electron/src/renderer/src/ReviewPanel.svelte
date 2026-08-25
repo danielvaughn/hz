@@ -43,7 +43,7 @@
 		initializedProposalId = readyProposal.id;
 		selectedId = sourceFiles[0]?.id ?? readyProposal.operations[0]?.id ?? '';
 		commitMessage = readyProposal.commitMessage;
-		commitDescription = readyProposal.summary;
+		commitDescription = readyProposal.commitDescription;
 		expandedReviewPaths = new Set(
 			collectReviewDirectories(buildReviewTree(readyProposal.operations))
 				.filter((path) => path !== '.huzzah' && !path.startsWith('.huzzah/'))

@@ -139,6 +139,7 @@ export type ReconciliationProposal = {
   model: InferenceModel;
   usage: InferenceUsage;
   commitMessage: string;
+  commitDescription: string;
   operations: ProposalFileOperation[];
   mappings: ProposedSourceMapping[];
   highlighting: ProposalHighlighting[];
