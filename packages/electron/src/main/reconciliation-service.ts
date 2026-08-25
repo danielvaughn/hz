@@ -493,13 +493,13 @@ export class ReconciliationService {
 				changes,
 				generated.operations
 			);
-			const mappings = await this.validateAndGroupMappings(
+			const mappingResult = await this.validateAndGroupMappings(
 				workspacePath,
 				specDirectory,
 				generated.mappings,
 				affectedSpecifications
 			);
-			await this.writeProposalMetadata(baselinePath, workspacePath, mappings, highlighting);
+			await this.writeProposalMetadata(baselinePath, workspacePath, mappingResult.mappings, highlighting);
 			await this.removeObsoleteArtifacts(workspacePath, changes);
 			const sourceOperations = await Promise.all(generated.operations.map((operation, index) =>
 				this.deriveOperation(repositoryPath, head, reviewBasePath, baselinePath, workspacePath, operation, index, false)
@@ -523,7 +523,7 @@ export class ReconciliationService {
 				capturedHead: head,
 				summary: generated.summary,
 				assumptions: generated.assumptions,
-				warnings: [...generated.warnings, ...highlightWarnings],
+				warnings: [...generated.warnings, ...highlightWarnings, ...mappingResult.warnings],
 				model: generated.model,
 				usage: this.combinedUsage(generated.usage, highlighting),
 				commitMessage: generated.commitMessage,
@@ -1249,7 +1249,10 @@ export class ReconciliationService {
 		specDirectory: string,
 		mappings: ProposedSourceMapping[],
 		affectedSpecifications: Set<string>
-	): Promise<Map<string, Array<{ path: string; mappings: SourceMapping[] }>>> {
+	): Promise<{
+		mappings: Map<string, Array<{ path: string; mappings: SourceMapping[] }>>;
+		warnings: string[];
+	}> {
 		const grouped = new Map<string, Map<string, SourceMapping[]>>();
 		for (const entry of mappings) {
 			if (!entry.specificationPath.startsWith(`${specDirectory}/`) || !entry.specificationPath.endsWith('.hz')) {
@@ -1277,6 +1280,7 @@ export class ReconciliationService {
 		}
 
 		const result = new Map<string, Array<{ path: string; mappings: SourceMapping[] }>>();
+		const warnings: string[] = [];
 		for (const specificationPath of affectedSpecifications) {
 			const specificationText = new TextDecoder('utf-8', { fatal: true }).decode(
 				await readFile(resolveInside(workspacePath, specificationPath))
@@ -1284,16 +1288,22 @@ export class ReconciliationService {
 			const sourceMaps = [...(grouped.get(specificationPath) ?? new Map()).entries()]
 				.map(([path, sourceMappings]) => ({ path, mappings: sourceMappings }));
 			const allMappings = sourceMaps.flatMap((sourceMap) => sourceMap.mappings);
+			const unmappedLines: number[] = [];
 			for (const [index, line] of specificationText.replace(/\r\n?/g, '\n').split('\n').entries()) {
 				if (!line.trim()) continue;
 				const lineNumber = index + 1;
 				if (!allMappings.some((mapping) => mapping.specification.from.line <= lineNumber && mapping.specification.to.line >= lineNumber)) {
-					throw new Error(`The reconciler did not map meaningful line ${lineNumber} of ${specificationPath}.`);
+					unmappedLines.push(lineNumber);
 				}
+			}
+			if (unmappedLines.length > 0) {
+				warnings.push(
+					`Source mapping is incomplete for ${specificationPath} (unmapped ${unmappedLines.length === 1 ? 'line' : 'lines'} ${unmappedLines.join(', ')}). Synchronization can still be applied, but navigation from those lines will be unavailable.`
+				);
 			}
 			result.set(specificationPath, sourceMaps);
 		}
-		return result;
+		return { mappings: result, warnings };
 	}
 
 	private wholeLineRange(range: SourceMapping['specification'], text: string): SourceMapping['specification'] {

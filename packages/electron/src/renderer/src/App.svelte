@@ -14,6 +14,10 @@
 	import CodeViewer from './CodeViewer.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 
+	const SYNCHRONIZATION_LIMIT = 92;
+	const SYNCHRONIZATION_FRAME_INTERVAL = 80;
+	const SYNCHRONIZATION_FINISH_DURATION = 280;
+
 	type TextPreview = Extract<FilePreview, { kind: 'text' }>;
 	type OpenTab = {
 		path: string;
@@ -44,11 +48,15 @@
 	let tabs = $state<OpenTab[]>([]);
 	let activePath = $state<string | null>(null);
 	let expandedPaths = $state(new Set<string>());
+	let showAllFiles = $state(false);
 	let projectState = $state<HuzzahProjectState | null>(null);
 	let projectActionError = $state('');
 	let initializingProject = $state(false);
 	let loadingReview = $state(false);
 	let reviewProposal = $state<ReviewProposal | null>(null);
+	let highlightingProgress = $state(0);
+	let synchronizationProgress = $state(0);
+	let synchronizationFinishing = $state(false);
 	let newFileOpen = $state(false);
 	let newFilePath = $state('');
 	let newFileError = $state('');
@@ -56,10 +64,16 @@
 	let commandPaletteOpen = $state(false);
 	let fileMenu = $state<{ path: string; x: number; y: number } | null>(null);
 	let metadataRequest = 0;
+	let synchronizationFrame: number | undefined;
+	let synchronizationRun = 0;
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
 	let activeTab = $derived(tabs.find((tab) => tab.path === activePath) ?? null);
-	let visibleNodes = $derived(flattenTree(repository?.tree ?? [], expandedPaths));
+	let hasSpecifications = $derived(treeContainsSpecification(repository?.tree ?? []));
+	let displayedTree = $derived(showAllFiles || !hasSpecifications
+		? repository?.tree ?? []
+		: specificationTree(repository?.tree ?? []));
+	let visibleNodes = $derived(flattenTree(displayedTree, expandedPaths));
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
 	let specificationChanges = $derived(projectState?.git.status === 'ready' ? projectState.git.changes : []);
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
@@ -72,19 +86,105 @@
 		});
 	}
 
+	function isSpecificationFile(node: RepositoryTreeNode): boolean {
+		return node.type === 'file' && node.name.toLowerCase().endsWith('.hz');
+	}
+
+	function treeContainsSpecification(nodes: RepositoryTreeNode[]): boolean {
+		return nodes.some((node) => isSpecificationFile(node) ||
+			(node.type === 'directory' && treeContainsSpecification(node.children ?? [])));
+	}
+
+	function specificationTree(nodes: RepositoryTreeNode[]): RepositoryTreeNode[] {
+		return nodes.flatMap((node): RepositoryTreeNode[] => {
+			if (isSpecificationFile(node)) return [node];
+			if (node.type !== 'directory') return [];
+			const children = specificationTree(node.children ?? []);
+			return children.length > 0 ? [{ ...node, children }] : [];
+		});
+	}
+
+	function specificationDirectoryPaths(nodes: RepositoryTreeNode[]): string[] {
+		return nodes.flatMap((node) => node.type === 'directory' && treeContainsSpecification(node.children ?? [])
+			? [node.path, ...specificationDirectoryPaths(node.children ?? [])]
+			: []);
+	}
+
 	function errorMessage(error: unknown): string {
 		return error instanceof Error ? error.message : 'An unexpected desktop error occurred.';
 	}
 
+	function prefersReducedMotion(): boolean {
+		return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	}
+
+	function stopSynchronizationProgress(invalidate = false): void {
+		if (synchronizationFrame !== undefined) cancelAnimationFrame(synchronizationFrame);
+		synchronizationFrame = undefined;
+		synchronizationFinishing = false;
+		if (invalidate) synchronizationRun += 1;
+	}
+
+	function startSynchronizationProgress(): number {
+		stopSynchronizationProgress(true);
+		const run = synchronizationRun;
+		const initialProgress = prefersReducedMotion() ? 68 : 6;
+		highlightingProgress = initialProgress;
+		synchronizationProgress = initialProgress;
+
+		if (prefersReducedMotion()) return run;
+
+		const startedAt = performance.now();
+		let lastUpdate = startedAt;
+		const advance = (now: number) => {
+			if (run !== synchronizationRun) return;
+			if (now - lastUpdate >= SYNCHRONIZATION_FRAME_INTERVAL) {
+				const elapsed = now - startedAt;
+				const range = SYNCHRONIZATION_LIMIT - 6;
+				highlightingProgress = Math.min(
+					SYNCHRONIZATION_LIMIT,
+					6 + range * (1 - Math.exp(-elapsed / 6_200))
+				);
+				synchronizationProgress = Math.min(
+					SYNCHRONIZATION_LIMIT,
+					6 + range * (1 - Math.exp(-elapsed / 8_000))
+				);
+				lastUpdate = now;
+			}
+			synchronizationFrame = requestAnimationFrame(advance);
+		};
+		synchronizationFrame = requestAnimationFrame(advance);
+		return run;
+	}
+
+	async function finishSynchronizationProgress(run: number): Promise<void> {
+		if (run !== synchronizationRun) return;
+		stopSynchronizationProgress();
+		synchronizationFinishing = true;
+		highlightingProgress = 100;
+		synchronizationProgress = 100;
+		await new Promise((resolve) => setTimeout(
+			resolve,
+			prefersReducedMotion() ? 40 : SYNCHRONIZATION_FINISH_DURATION
+		));
+		if (run === synchronizationRun) synchronizationFinishing = false;
+	}
+
 	function applyRepositoryState(nextState: RepositoryState): void {
+		stopSynchronizationProgress(true);
+		loadingReview = false;
 		repositoryState = nextState;
 		repositoryError = '';
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
 			reviewProposal = null;
+			showAllFiles = false;
 			tabs = [];
 			activePath = null;
-			expandedPaths = new Set(nextState.repository.tree.filter((node) => node.type === 'directory').slice(0, 2).map((node) => node.path));
+			const specificationDirectories = specificationDirectoryPaths(nextState.repository.tree);
+			expandedPaths = new Set(specificationDirectories.length > 0
+				? specificationDirectories
+				: nextState.repository.tree.filter((node) => node.type === 'directory').slice(0, 2).map((node) => node.path));
 			projectState = null;
 			void loadProjectState(nextState.repository.path);
 		}
@@ -130,6 +230,8 @@
 		if (!confirmDiscardChanges('and close this repository')) return;
 		try {
 			await window.desktop.closeRepository();
+			stopSynchronizationProgress(true);
+			loadingReview = false;
 			repositoryState = { status: 'empty' };
 			projectState = null;
 			reviewProposal = null;
@@ -214,12 +316,21 @@
 		}
 		loadingReview = true;
 		projectActionError = '';
+		const repositoryPath = repository.path;
+		const progressRun = startSynchronizationProgress();
 		try {
-			reviewProposal = await window.desktop.startSynchronization({ repositoryPath: repository.path });
+			const proposal = await window.desktop.startSynchronization({ repositoryPath });
+			await finishSynchronizationProgress(progressRun);
+			if (progressRun === synchronizationRun && repository?.path === repositoryPath) reviewProposal = proposal;
 		} catch (error) {
-			projectActionError = errorMessage(error);
+			if (progressRun === synchronizationRun) {
+				stopSynchronizationProgress();
+				projectActionError = errorMessage(error);
+				loadingReview = false;
+				synchronizationRun += 1;
+			}
 		} finally {
-			loadingReview = false;
+			if (progressRun === synchronizationRun) loadingReview = false;
 		}
 	}
 
@@ -294,9 +405,11 @@
 		tabs = tabs.map((tab) => tab.path === path ? { ...tab, metadataLoading: true, metadataRequest: request } : tab);
 		try {
 			const metadata = await window.desktop.getGeneratedMetadata(path);
-			tabs = tabs.map((tab) => tab.path === path && tab.metadataRequest === request
-				? { ...tab, metadata: tab.dirty ? staleMetadata(metadata) : metadata, metadataLoading: false }
-				: tab);
+			tabs = tabs.map((tab) => {
+				if (tab.path !== path || tab.metadataRequest !== request) return tab;
+				const nextMetadata = tab.dirty ? staleMetadata(metadata) : preserveEditedHighlighting(metadata, tab.metadata);
+				return { ...tab, metadata: nextMetadata, metadataLoading: false };
+			});
 		} catch {
 			tabs = tabs.map((tab) => tab.path === path && tab.metadataRequest === request ? { ...tab, metadataLoading: false } : tab);
 		}
@@ -370,11 +483,21 @@
 		if (!metadata || metadata.artifactStatus !== 'ready') return metadata;
 		return {
 			...metadata,
-			highlighting: metadata.highlighting.status === 'current' ? { status: 'stale' } : metadata.highlighting,
+			highlighting: metadata.highlighting.status === 'current'
+				? { status: 'stale', marks: metadata.highlighting.marks }
+				: metadata.highlighting,
 			sourceMaps: metadata.sourceMaps.map((target) => target.status === 'current'
 				? { path: target.path, status: 'stale' }
 				: target)
 		};
+	}
+
+	function preserveEditedHighlighting(
+		metadata: GeneratedMetadataState,
+		previous: GeneratedMetadataState | undefined
+	): GeneratedMetadataState {
+		if (metadata.highlighting.status !== 'stale' || !previous?.highlighting.marks?.length) return metadata;
+		return { ...metadata, highlighting: previous.highlighting };
 	}
 
 	async function openFile(node: RepositoryTreeNode): Promise<void> {
@@ -531,7 +654,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); window.removeEventListener('keydown', handleKeydown); window.removeEventListener('click', closeFileMenu); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 
@@ -556,14 +679,15 @@
 	{/if}
 
 	{#if repositoryState.status === 'ready' && repository}
-		<div class:review-open={reviewProposal !== null} class="workspace">
+		<div class:review-open={reviewProposal !== null || (loadingReview && reviewProposal === null)} class="workspace">
 			<aside class="sidebar">
 				<nav class="file-navigator" aria-label="Repository files">
 					<div class="file-navigator-toolbar">
-						<button onclick={showNewFile} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
+						<button class="new-file-button" onclick={showNewFile} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
+						{#if hasSpecifications}<button class="file-filter-button" aria-pressed={showAllFiles} aria-label={showAllFiles ? 'Show only .hz files' : 'Show all repository files'} onclick={() => showAllFiles = !showAllFiles}>{showAllFiles ? '.HZ ONLY' : 'SHOW ALL'}</button>{/if}
 					</div>
 					<div class="file-tree">
-						{#if repository.tree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
+						{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
 							{#each visibleNodes as node (node.path)}
 								<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => openFileMenu(event, node)} title={node.path}>
 									{#if node.type === 'directory'}<svg class:expanded={expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
@@ -598,7 +722,7 @@
 									<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path)}>RETRY</button></div></div>
 								{/if}
 								{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path)}>RETRY</button></div>{/if}
-								<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.status === 'current' ? activeTab.metadata.highlighting.marks ?? [] : []} onChange={(content) => editFile(activeTab.path, content)} />
+								<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.marks ?? []} onChange={(content) => editFile(activeTab.path, content)} />
 							</div>
 						{:else if activeTab.preview?.kind === 'unsupported'}
 							{#if activeTab.preview.content !== null}<div class="unsupported-header"><span>PLAIN TEXT PREVIEW</span>{activeTab.preview.reason}</div><pre class="plain-preview">{activeTab.preview.content}</pre>
@@ -607,7 +731,25 @@
 					</div>
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
-			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
+			{#if loadingReview && reviewProposal === null}
+				<aside class="synchronization-panel" aria-label="Preparing synchronization review">
+					<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
+						<h2>SYNCHRONIZING</h2>
+						<div class="synchronization-processes">
+							<div class="synchronization-process">
+								<div class="synchronization-track" role="progressbar" aria-label="Highlighting in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(highlightingProgress)}>
+									<span class:finishing={synchronizationFinishing} style={`width: ${highlightingProgress}%`}></span>
+								</div>
+							</div>
+							<div class="synchronization-process">
+								<div class="synchronization-track" role="progressbar" aria-label="Synchronization in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(synchronizationProgress)}>
+									<span class:finishing={synchronizationFinishing} style={`width: ${synchronizationProgress}%`}></span>
+								</div>
+							</div>
+						</div>
+					</div>
+				</aside>
+			{:else if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">

@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { LanguageDescription } from '@codemirror/language';
 	import { languages } from '@codemirror/language-data';
+	import { indentWithTab } from '@codemirror/commands';
 	import { Compartment, EditorState, StateEffect, StateField, type Range } from '@codemirror/state';
-	import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+	import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 	import { basicSetup } from 'codemirror';
 	import { onMount } from 'svelte';
 	import type { HighlightCategory, HighlightMark } from '../../shared/desktop';
@@ -78,7 +79,7 @@
 			parent: host,
 			state: EditorState.create({
 				doc: content,
-				extensions: [basicSetup, language.of([]), highlightField, theme, EditorView.updateListener.of((update) => {
+				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), highlightField, theme, EditorView.updateListener.of((update) => {
 					if (update.docChanged) onChange?.(update.state.doc.toString());
 				})]
 			})

@@ -24,3 +24,12 @@
 [x] "highlighted with" message doesn't need to exist, delete it
 [x] "152 B | saved | metadata stale" delete this as well
 [x] the sync button doesn't need the number of changed files, just always say "sync"
+
+## misc
+
+[x] the file view should default to only showing .hz files IF they exist
+[x] there should be a toggle somewhere to show all vs only .hz files
+[x] when I edit any bit of pseudocode in a file, the entire file loses highlighting. the poc handled this better.
+[x] I can't use tabs in the codemirror editor; fix it. I know about the consequences and I'm okay with it.
+[x] while it's syncing, there's a bunch of little labels (preparing review, inspecting changed blah blah). only say "synchronizing" and show the loaders. that's it.
+[x] I made a totally valid edit to a pseudocode file and then pressed sync. got "The reconciler did not map meaningful line 6 of hz/main.hz.". the repo is ~/code/experiments/hztest if that helps

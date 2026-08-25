@@ -151,6 +151,31 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 	}
 });
 
+test('keeps an otherwise valid proposal reviewable when source mapping coverage is incomplete', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		await writeFile(join(fixture.repository, 'hz/change.hz'), 'Return the updated value.\nKeep the public export stable.\n');
+		const result = readyResult();
+		const service = new ReconciliationService(new StubRunner(result), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+
+		assert.equal(proposal.status, 'ready');
+		assert.ok(proposal.warnings.some((warning) =>
+			warning.includes('Source mapping is incomplete for hz/change.hz') && warning.includes('line 2')
+		));
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
+
+		await service.reject(fixture.repository, proposal.id);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
 test('approves exactly the reviewed paths while preserving unrelated staged changes', async () => {
 	const fixture = await repositoryFixture();
 	try {
