@@ -55,8 +55,10 @@ Artifacts mirror the full repository-relative specification path beneath `.huzza
 
 Hashes use UTF-8 text after normalizing CRLF and bare CR line endings to LF. Highlighting is usable only while the specification hash matches. Each source-map target is usable only while both its specification and source hashes match. Unknown artifact versions, unsafe paths, invalid hashes, malformed marks, and invalid ranges are rejected rather than exposed to the renderer.
 
-## Isolated synchronization proposals
+## Working-tree synchronization proposals
 
-Sync captures the current Git `HEAD`, Huzzah configuration, changed-specification diffs, and hashes for every non-ignored repository file. Huzzah copies that working-tree baseline into a temporary workspace without `.git` or ignored files, then gives the reconciliation agent read/search-only access to the copy.
+Sync captures Git `HEAD`, Huzzah configuration, and changed-specification diffs. The reconciliation agent uses Pi's native read, grep, find, and list tools against the current repository, so staged and unstaged source edits are part of the implementation it inspects. Untracked files remain outside synchronization.
 
-The agent returns structured source-file operations and source mappings. Huzzah validates protected and ignored paths, applies the operations only inside the temporary workspace, and derives review diffs from the resulting files. Reject, repository close, failure, and cancellation remove the temporary proposal without writing to the live repository. Applying or committing a proposal remains disabled until the approval transaction milestone.
+The agent first returns structured source-file operations relative to the current working tree. A separate request generates source mappings for the resulting proposal. Huzzah materializes only the specifications, source paths, and generated metadata needed to validate the result and derive its single review diff. Reject, repository close, failure, and cancellation do not write to the live repository.
+
+Approval offers three policies: apply without committing, commit only the reviewed synchronization delta, or commit the proposal together with every tracked working-tree change. Commit Sync reports an overlap when the reviewed delta cannot be isolated from an existing change relative to `HEAD`. Untracked files are never included automatically.

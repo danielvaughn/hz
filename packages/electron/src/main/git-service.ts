@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -22,10 +23,13 @@ type CommandFailure = Error & {
 };
 
 export class GitService {
-	constructor(
-		private readonly executable = 'git',
-		private readonly timeoutMs = 10_000
-	) {}
+	private readonly executable: string;
+	private readonly timeoutMs: number;
+
+	constructor(executable = 'git', timeoutMs = 10_000) {
+		this.executable = executable;
+		this.timeoutMs = timeoutMs;
+	}
 
 	async inspectRepository(repositoryPath: string): Promise<GitRepositoryState> {
 		let root: string;
@@ -48,27 +52,43 @@ export class GitService {
 		}
 
 		try {
-			const [trackedOutput, untrackedOutput] = await Promise.all([
-				this.run(repositoryPath, [
-					'diff',
-					'--no-ext-diff',
-					'--name-status',
-					'-z',
-					'--find-renames',
-					'HEAD',
-					'--'
-				]),
-				this.run(repositoryPath, ['ls-files', '--others', '--exclude-standard', '-z', '--'])
+			const trackedOutput = await this.run(repositoryPath, [
+				'diff',
+				'--no-ext-diff',
+				'--name-status',
+				'-z',
+				'--find-renames',
+				'HEAD',
+				'--'
 			]);
-			const changes = this.mergeChanges(
-				this.parseNameStatus(trackedOutput),
-				this.parseUntracked(untrackedOutput)
+			const changes = await this.normalizeIndexOnlyDeletions(
+				repositoryPath,
+				this.parseNameStatus(trackedOutput)
 			);
 			return { status: 'ready', repositoryRoot: root, head, changes };
 		} catch (error) {
 			if (this.isUnavailable(error)) return { status: 'unavailable' };
 			return { status: 'error', message: this.errorMessage(error) };
 		}
+	}
+
+	private async normalizeIndexOnlyDeletions(
+		repositoryPath: string,
+		changes: GitFileChange[]
+	): Promise<GitFileChange[]> {
+		return Promise.all(changes.map(async (change) => {
+			if (change.kind !== 'deleted') return change;
+			try {
+				await lstat(resolve(repositoryPath, change.path));
+				// A path cannot be deleted from the working tree while it still exists.
+				// This state occurs when HEAD advances but the live index does not: Git
+				// ignores the now-untracked replacement and otherwise reports a deletion.
+				return { kind: 'modified' as const, path: change.path };
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') return change;
+				throw error;
+			}
+		}));
 	}
 
 	private async run(repositoryPath: string, args: string[]): Promise<string> {
@@ -103,17 +123,6 @@ export class GitService {
 			else changes.push({ kind: 'modified', path });
 		}
 		return changes;
-	}
-
-	private parseUntracked(output: string): GitFileChange[] {
-		return output.split('\0').filter(Boolean).map((path) => ({ kind: 'added' as const, path }));
-	}
-
-	private mergeChanges(tracked: GitFileChange[], untracked: GitFileChange[]): GitFileChange[] {
-		const trackedPaths = new Set(
-			tracked.flatMap((change) => change.kind === 'renamed' ? [change.oldPath, change.path] : [change.path])
-		);
-		return [...tracked, ...untracked.filter((change) => !trackedPaths.has(change.path))];
 	}
 
 	private classifyRepositoryError(error: unknown): GitRepositoryState {

@@ -35,10 +35,11 @@ A repository is Huzzah-enabled when it contains `.huzzah/config.json`:
 - A Sync button appears at the top right.
 - Git status is refreshed in the background after filesystem changes settle.
 - Sync is enabled when Git reports any added, modified, renamed, or deleted specification relative to `HEAD`.
+- Untracked files are outside synchronization in the initial desktop version. A new specification must be staged before it can enable Sync.
 - All changed specifications are synchronized together.
 - Source-only changes do not enable Sync or rewrite specifications.
 - A specification change may produce no source changes, but its generated metadata must still be refreshed.
-- Sync operates on a captured snapshot. A proposal becomes stale and cannot be approved if relevant files subsequently change.
+- Sync captures `HEAD`, changed-specification diffs, and the current contents of proposed paths. A proposal becomes stale and cannot be approved if `HEAD` or a proposed path subsequently changes.
 
 ## Generated metadata
 
@@ -70,13 +71,14 @@ Hashes are computed from UTF-8 text with line endings normalized to `\n`.
 ## Reconciliation
 
 - Sync captures all changed specifications and their Git diffs together.
-- The reconciler may read and search the entire repository to understand its architecture, conventions, dependencies, and behavior.
+- The reconciler uses Pi's native read, grep, find, and list tools against the current working tree to understand the repository's architecture, conventions, dependencies, and behavior.
+- Changed-specification paths and Git diffs are supplied as context. Existing staged and unstaged source edits are visible naturally through the repository tools.
 - It may propose creating, modifying, renaming, or deleting files.
 - It may not change `.git`, ignored files, or `.huzzah/config.json`.
 - Huzzah, rather than the agent, writes generated metadata.
-- Reconciliation runs in an isolated workspace or overlay. It does not change the live repository before approval.
-- Current source files, including manual edits, are the implementation baseline.
-- Manual source changes consistent with the specifications should be preserved.
+- Reconciliation is read-only. The agent returns structured operations relative to the current working tree; it cannot write to the live repository.
+- Source reconciliation and source mapping are separate model requests so mapping requirements do not distort implementation decisions.
+- Huzzah materializes only changed specifications, proposed paths, and affected generated metadata for validation and review. It does not copy the repository.
 
 Every meaningful line of a specification maps to one or more ranges across one or more repository files. Multiple specifications may map to the same source file. Sync regenerates mappings for:
 
@@ -89,17 +91,16 @@ Every meaningful line of a specification maps to one or more ranges across one o
 - It displays the reconciliation summary, assumptions, warnings, model usage, and affected files.
 - Selecting a file displays its diff.
 - Created, modified, renamed, and deleted files are clearly distinguished.
-- The review shows the complete diff against `HEAD` for everything that will be committed, not only the agent's incremental edits.
-- Reject discards the isolated proposal while preserving the user's existing specification and source edits.
-- Approve verifies that the captured files have not drifted, then applies the complete proposal atomically.
+- The review shows one synchronization diff from the captured working-tree contents to the proposed result.
+- Reject discards the read-only proposal while preserving the user's existing specification and source edits.
+- Approval verifies that proposed paths have not drifted, then applies the complete proposal.
 
-## Git commit
+## Approval and Git
 
-The primary approval action is **Approve & Commit**.
+The review offers three explicit approval policies:
 
-- Huzzah generates a concise, editable commit message from the reconciliation summary.
-- Approval immediately creates a real Git commit, preserving the synchronized-checkpoint invariant.
-- The commit contains changed specifications, proposed source operations, generated artifacts, and pre-existing edits within affected source files.
-- Unrelated working-tree changes remain uncommitted.
-- The user's existing Git staging area remains untouched.
-- If application or commit fails, no partial synchronization remains.
+- **Apply only** writes the reviewed synchronization proposal without creating a commit.
+- **Commit sync** writes and commits only the reviewed working-tree-relative delta. Other tracked working-tree changes remain uncommitted. If that delta overlaps an existing change relative to `HEAD`, Huzzah asks the user to choose Apply only or Commit all.
+- **Commit all** writes the proposal and commits every tracked working-tree change. Untracked files remain excluded.
+
+Huzzah generates a concise, editable commit message from the reconciliation summary. Reject never changes the live repository. If application or commit fails, Huzzah rolls back changes made by the approval attempt.

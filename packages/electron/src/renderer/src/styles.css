@@ -1453,12 +1453,13 @@ body.review-resizing { cursor: col-resize; user-select: none; }
 .commit-editor textarea { min-height: 52px; max-height: 120px; padding-block: 7px; }
 .commit-editor input:focus,
 .commit-editor textarea:focus { border-color: #796238; box-shadow: 0 0 0 2px rgba(217, 164, 80, 0.07); }
-.commit-actions { display: flex; align-items: flex-end; gap: 7px; }
+.commit-actions { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 7px; max-width: 330px; }
 .commit-actions button { height: 34px; padding: 0 13px; border: 1px solid #41433b; background: transparent; cursor: pointer; font: 700 9px/1 var(--font-mono); letter-spacing: 0.08em; }
 .commit-actions .reject { color: #c78a79; }
 .commit-actions .reject:hover { border-color: #8b5448; background: rgba(210, 123, 101, 0.07); }
 .commit-actions .approve { border-color: #6f5a32; background: var(--accent-soft); color: #dfb873; }
-.commit-actions .approve:disabled { cursor: not-allowed; opacity: 0.38; }
+.commit-actions .approve-all { border-color: #744c43; color: #d49886; }
+.commit-actions button:disabled { cursor: not-allowed; opacity: 0.38; }
 .review-footer > small { display: block; margin-top: 6px; color: #64665e; font: 8px/1 var(--font-mono); letter-spacing: 0.08em; }
 .review-footer > small { grid-column: 1 / -1; margin-top: 0; }
 .review-error, .review-loading { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 34px; text-align: center; background: radial-gradient(circle at 50% 40%, rgba(210, 123, 101, 0.055), transparent 32%), #111210; }

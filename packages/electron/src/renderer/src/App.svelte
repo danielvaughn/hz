@@ -237,7 +237,7 @@
 		}
 	}
 
-	async function approveReview(commitMessage: string, commitDescription: string): Promise<void> {
+	async function approveReview(mode: import('../../shared/desktop').ApprovalMode, commitMessage: string, commitDescription: string): Promise<void> {
 		const proposal = reviewProposal;
 		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
 		loadingReview = true;
@@ -246,6 +246,7 @@
 			const result = await window.desktop.approveSynchronization({
 				repositoryPath: repository.path,
 				proposalId: proposal.id,
+				mode,
 				commitMessage,
 				commitDescription
 			});
@@ -647,7 +648,7 @@
 					</div>
 				{:else}<div class="welcome-state"></div>{/if}
 			</section>
-			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(message, description) => void approveReview(message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
+			{#if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">

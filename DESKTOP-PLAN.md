@@ -16,7 +16,7 @@ Build the Electron scaffold into a repository-aware editor that satisfies `DESKT
 
 ### Main process
 
-Owns repository selection, configuration, filesystem access, file watching, Git queries, hashing, generated metadata, agent sessions, isolated proposal workspaces, and approval transactions.
+Owns repository selection, configuration, filesystem access, file watching, Git queries, hashing, generated metadata, agent sessions, sparse proposal state, and approval transactions.
 
 ### Preload bridge
 
@@ -114,27 +114,27 @@ Build and test the review experience using deterministic fixture proposals befor
 - Show summary, assumptions, warnings, model usage, and an affected-file list.
 - Render complete diffs for all operation types.
 - Collapse generated metadata changes into a summary by default.
-- Add editable commit-message UI and Approve & Commit / Reject actions.
+- Add editable commit-message UI and fixture approval actions.
 - Keep approval disabled in this milestone.
 - Exercise large diffs, binary paths, renames, deletions, and error states with fixtures.
 
 Exit criteria: every review state can be inspected without an agent or live repository mutation.
 
-## Milestone 7: Isolated multi-file reconciliation
+## Milestone 7: Read-only multi-file reconciliation
 
-Connect Sync to an agent while retaining a read-only live working tree.
+Connect Sync to a read-only agent without copying or mutating the live working tree.
 
-- Capture the repository identity, `HEAD`, changed-spec diffs, relevant file hashes, and current config at Sync start.
-- Create an isolated workspace or overlay from that snapshot.
-- Give the agent repository read/search capabilities inside the isolated workspace.
+- Capture the repository identity, `HEAD`, changed-spec paths and diffs, and current config at Sync start.
+- Give the agent Pi's native read, grep, find, and list tools against the current repository.
 - Prevent writes to `.git`, ignored files, and `.huzzah/config.json`.
 - Allow proposed source creation, modification, rename, and deletion.
-- Treat current source, including manual edits, as the implementation baseline.
-- Require a structured response containing a summary, assumptions, file operations, and mappings.
-- Derive diffs from the isolated filesystem rather than trusting model-authored patches.
+- Treat the current working tree as the proposal baseline.
+- Require a structured source response containing a summary, assumptions, and complete file operations.
+- Generate mappings in a separate request after the source proposal exists.
+- Derive the reviewed working-tree-relative diff from validated complete file operations.
 - Leave the live working tree untouched on success, failure, cancellation, or rejection.
 
-Exit criteria: Sync can produce and reject a trustworthy multi-file proposal without changing the live repository.
+Exit criteria: Sync can produce and reject a trustworthy multi-file proposal without copying or changing the live repository.
 
 ## Milestone 8: Mapping and metadata reconciliation
 
@@ -151,35 +151,36 @@ Complete the proposal by generating all metadata required by the spec.
 
 Exit criteria: approving the displayed proposal would leave every affected mapping current, even when multiple specs share a source file.
 
-## Milestone 9: Staleness and approval transaction
+## Milestone 9: Staleness and approval policies
 
 Make review approval safe before enabling real commits.
 
 - Recheck `HEAD`, config, affected paths, and captured hashes immediately before approval.
 - Mark the proposal stale and disable approval on any relevant drift.
-- Define the exact synchronized set: changed specs, proposed source operations, generated artifacts, and pre-existing edits within affected source files.
-- Build the reviewed tree with a temporary Git index so unrelated worktree and staged changes are excluded.
+- Define the exact synchronized set: changed specs, explicitly proposed source operations, and generated artifacts.
+- Offer Apply only, Commit sync, and Commit all as explicit approval policies.
+- Build commits with a temporary Git index so Commit sync includes only the reviewed proposal and Commit all includes every tracked change.
 - Preserve the user's existing index exactly.
-- Generate an editable default commit message from the proposal summary.
+- Generate an editable default commit message from the proposal summary for commit modes.
 - Run all preflight checks before changing the live working tree or branch reference.
 - Apply the reviewed files and create the Git commit as one recoverable transaction.
 - Roll back files, index state, and refs if any step fails.
 - Make Reject remove all temporary proposal state while preserving existing user edits.
 
-Exit criteria: Approve & Commit creates exactly the reviewed commit, unrelated changes remain untouched, and injected failures leave no partial synchronization.
+Exit criteria: each approval policy has the advertised Git behavior, Reject changes nothing, and injected failures leave no partial synchronization.
 
 ## Milestone 10: Recovery and production hardening
 
 Make the full workflow resilient enough for sustained use.
 
-- Recover or clean up interrupted isolated workspaces and incomplete transactions on launch.
+- Recover or clean up interrupted proposal state and incomplete transactions on launch.
 - Handle repository moves, deleted branches, detached `HEAD`, branch switches, and external commits.
 - Add cancellation and timeouts for highlighting and reconciliation.
 - Bound file counts, file sizes, diff sizes, model context, and output sizes with clear errors.
 - Redact secrets from logs and avoid logging repository contents by default.
 - Test symlinks and path traversal across every filesystem boundary.
 - Add keyboard navigation, accessible focus behavior, and reduced-motion handling.
-- Add end-to-end tests for initialization, external edits, Sync, stale proposals, Reject, and Approve & Commit.
+- Add end-to-end tests for initialization, external edits, Sync, stale proposals, Reject, and each approval policy.
 - Update root scripts and documentation so the desktop app becomes the primary development path.
 
 Exit criteria: the complete spec workflow survives process interruption, external filesystem activity, and common Git edge cases without repository corruption.
@@ -210,6 +211,6 @@ These do not block the early editor milestones:
 - Exact generated-artifact JSON schema and migration policy.
 - Model/provider configuration and credential ownership.
 - Agent command-execution permissions, if any; the initial reconciliation can use read/search and file operations only.
-- Validation commands to run against an isolated proposal before review or approval.
-- Git hook behavior during Approve & Commit.
+- Validation commands to run against a proposal before review or approval.
+- Git hook behavior during commit approval modes.
 - Whether generated-only working-tree changes should receive a dedicated metadata commit action.

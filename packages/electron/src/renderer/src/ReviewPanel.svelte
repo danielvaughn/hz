@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import type {
+		ApprovalMode,
 		ProposalFileOperation,
 		ReviewProposal
 	} from '../../shared/desktop';
@@ -14,7 +15,7 @@
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
-		onApprove: (commitMessage: string, commitDescription: string) => void;
+		onApprove: (mode: ApprovalMode, commitMessage: string, commitDescription: string) => void;
 		onRetry: () => void;
 		onRetryHighlighting: (specificationPath: string) => void;
 	} = $props();
@@ -138,7 +139,7 @@
 	<button class="review-resize" aria-label="Resize review panel" title="Drag to resize" onpointerdown={beginResize}><span></span></button>
 
 	{#if loading}
-		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Preparing an isolated proposal…</small></div>
+		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Inspecting changed specifications and current source…</small></div>
 	{:else if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
 			<span class="error-code">PROPOSAL / {proposal.status === 'stale' ? 'STALE' : 'INVALID'}</span>
@@ -213,8 +214,13 @@
 				<input id="commit-message" bind:value={commitMessage} spellcheck="false" />
 				<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
 			</div>
-			<div class="commit-actions"><button class="reject" onclick={onReject} disabled={loading}>REJECT</button><button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'COMMITTING…' : 'APPROVE & COMMIT'}</button></div>
-			<small>ISOLATED PROPOSAL · EXACT REVIEWED PATHS ONLY · UNRELATED CHANGES EXCLUDED</small>
+			<div class="commit-actions">
+				<button class="reject" onclick={onReject} disabled={loading}>REJECT</button>
+				<button onclick={() => onApprove('apply', commitMessage, commitDescription)} disabled={loading}>{loading ? 'APPLYING…' : 'APPLY ONLY'}</button>
+				<button class="approve" onclick={() => onApprove('commit-sync', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT SYNC</button>
+				<button class="approve-all" onclick={() => onApprove('commit-all', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT ALL</button>
+			</div>
+			<small>PROPOSAL RELATIVE TO CURRENT FILES · UNTRACKED FILES EXCLUDED · COMMIT ALL INCLUDES EVERY TRACKED WORKING-TREE CHANGE</small>
 		</footer>
 	{/if}
 </aside>

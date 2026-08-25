@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 
 import {
-	createRepositoryTools,
+	buildReconciliationPrompt,
 	parseReconciliationResponse,
 	ReconciliationService,
 	type ReconciliationRunResult,
 	type ReconciliationRunner,
 	type ReconciliationSnapshot
 } from '../src/main/reconciliation-service.ts';
+import { GitService } from '../src/main/git-service.ts';
+import { persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
 
 const execFileAsync = promisify(execFile);
 const model = { provider: 'test', id: 'deterministic' };
@@ -104,7 +106,7 @@ function readyResult(): ReconciliationRunResult {
 	};
 }
 
-test('builds every operation in isolation from the current worktree baseline', async () => {
+test('builds a working-tree-relative proposal without copying unrelated files', async () => {
 	const fixture = await repositoryFixture();
 	try {
 		const runner = new StubRunner(readyResult());
@@ -120,12 +122,19 @@ test('builds every operation in isolation from the current worktree baseline', a
 		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'create']);
 		assert.equal(proposal.operations.at(-1)?.generatedMetadata, true);
 		assert.ok(proposal.operations.every((operation) => operation.binary || operation.diff.length > 0 || operation.kind === 'rename'));
-		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'deletion' && line.text.includes('original')));
+		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'deletion' && line.text.includes('manual')));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'addition' && line.text.includes('manual-and-synced')));
 		assert.equal(runner.snapshot?.head, fixture.head);
 		assert.equal(runner.snapshot?.config.content, '{"spec_directory":"hz"}\n');
 		assert.ok(runner.snapshot?.specifications[0].diff.includes('updated value'));
+		const prompt = buildReconciliationPrompt(runner.snapshot!);
+		assert.match(prompt, /read, grep, find, and ls/);
+		assert.match(prompt, /current working tree is the implementation baseline/);
+		assert.doesNotMatch(prompt, /"mappings"/);
+		assert.match(prompt, /Deleting an implementation file is appropriate only when/);
 		assert.ok(runner.snapshot?.fileHashes['src/keep.ts']);
+		const [proposalDirectory] = await readdir(fixture.proposals);
+		assert.equal((await readdir(join(fixture.proposals, proposalDirectory, 'baseline'))).includes('unrelated.txt'), false);
 
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
 		await assert.rejects(readFile(join(fixture.repository, 'src/create.ts')));
@@ -140,9 +149,10 @@ test('builds every operation in isolation from the current worktree baseline', a
 	}
 });
 
-test('approves exactly the reviewed paths without changing the existing index', async () => {
+test('approves exactly the reviewed paths while preserving unrelated staged changes', async () => {
 	const fixture = await repositoryFixture();
 	try {
+		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n");
 		const service = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', highlighter);
 		const proposal = await service.createProposal(
 			fixture.repository,
@@ -153,11 +163,11 @@ test('approves exactly the reviewed paths without changing the existing index', 
 		await writeFile(join(fixture.repository, 'unrelated.txt'), 'staged unrelated\n');
 		await git(fixture.repository, 'add', 'unrelated.txt');
 		await writeFile(join(fixture.repository, 'untracked.txt'), 'leave me alone\n');
-		const indexBefore = await readFile(join(fixture.repository, '.git/index'));
 
 		const result = await service.approve(
 			fixture.repository,
 			proposal.id,
+			'commit-sync',
 			'Implement the updated value',
 			'Keep the public export stable.'
 		);
@@ -177,11 +187,195 @@ test('approves exactly the reviewed paths without changing the existing index', 
 			'src/rename.ts',
 			'src/renamed.ts'
 		]);
-		assert.ok((await readFile(join(fixture.repository, '.git/index'))).equals(indexBefore));
+		assert.equal(await git(fixture.repository, 'diff', '--cached', '--name-only'), 'unrelated.txt\n');
 		assert.equal(await readFile(join(fixture.repository, 'unrelated.txt'), 'utf8'), 'staged unrelated\n');
 		assert.equal(await readFile(join(fixture.repository, 'untracked.txt'), 'utf8'), 'leave me alone\n');
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");
 		assert.deepEqual(await readdir(fixture.proposals), []);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('commit sync preserves an unrelated working-tree edit in a proposed file', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const headSource = [
+			'export const header = true;',
+			"export const value = 'original';",
+			'export function keepSpacing() {',
+			'\treturn true;',
+			'}',
+			''
+		].join('\n');
+		await writeFile(join(fixture.repository, 'src/keep.ts'), headSource);
+		await git(fixture.repository, 'add', 'src/keep.ts');
+		await git(fixture.repository, 'commit', '-m', 'expand fixture source');
+		fixture.head = (await git(fixture.repository, 'rev-parse', 'HEAD')).trim();
+		await Promise.all([
+			writeFile(join(fixture.repository, 'hz/change.hz'), 'Return the updated value.\n'),
+			writeFile(join(fixture.repository, 'src/keep.ts'), headSource.replace("value = 'original'", "value = 'manual'"))
+		]);
+		const result = readyResult();
+		result.operations = [{
+			kind: 'modify',
+			path: 'src/keep.ts',
+			content: `${headSource.replace("value = 'original'", "value = 'manual'")}export const synced = true;\n`
+		}];
+		result.mappings[0].source = [{ from: { line: 7, column: 0 }, to: { line: 7, column: 27 } }];
+		const service = new ReconciliationService(new StubRunner(result), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		const approval = await service.approve(
+			fixture.repository,
+			proposal.id,
+			'commit-sync',
+			'Add the synchronized export'
+		);
+		assert.equal(approval.status, 'committed');
+		assert.equal(
+			await git(fixture.repository, 'show', 'HEAD:src/keep.ts'),
+			`${headSource}export const synced = true;\n`
+		);
+		assert.equal(
+			await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'),
+			`${headSource.replace("value = 'original'", "value = 'manual'")}export const synced = true;\n`
+		);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('commit sync takes the reviewed generated metadata instead of merging it', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const oldSpecification = 'Return the original value.\n';
+		await Promise.all([
+			writeFile(join(fixture.repository, 'hz/change.hz'), oldSpecification),
+			writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n")
+		]);
+		await persistGeneratedArtifact(fixture.repository, 'hz/change.hz', [], [{
+			from: 0, to: oldSpecification.length - 1, category: 'action', text: oldSpecification.trim()
+		}]);
+		await git(fixture.repository, 'add', '.huzzah/generated/hz/change.hz.json');
+		await git(fixture.repository, 'commit', '-m', 'track generated metadata');
+		fixture.head = (await git(fixture.repository, 'rev-parse', 'HEAD')).trim();
+
+		const changedSpecification = 'Return the updated value.\n';
+		await Promise.all([
+			writeFile(join(fixture.repository, 'hz/change.hz'), changedSpecification),
+			writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n")
+		]);
+		await persistGeneratedArtifact(fixture.repository, 'hz/change.hz', [], [{
+			from: 0, to: changedSpecification.length - 1, category: 'identifier', text: changedSpecification.trim()
+		}]);
+
+		const service = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		const approval = await service.approve(
+			fixture.repository,
+			proposal.id,
+			'commit-sync',
+			'Update generated metadata safely'
+		);
+		assert.equal(approval.status, 'committed');
+		const artifact = JSON.parse(await git(fixture.repository, 'show', 'HEAD:.huzzah/generated/hz/change.hz.json')) as {
+			highlighting: { marks: Array<{ category: string }> };
+			sourceMaps: unknown[];
+		};
+		assert.equal(artifact.highlighting.marks[0]?.category, 'action');
+		assert.equal(artifact.sourceMaps.length, 1);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('applies a reviewed proposal without creating a commit', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const service = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		const result = await service.approve(fixture.repository, proposal.id, 'apply');
+		assert.deepEqual(result, { status: 'applied' });
+		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");
+		assert.equal(await readFile(join(fixture.repository, 'src/create.ts'), 'utf8'), 'export const created = true;\n');
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('commit all includes every tracked change but excludes untracked files', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const service = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		await writeFile(join(fixture.repository, 'unrelated.txt'), 'include all tracked\n');
+		await writeFile(join(fixture.repository, 'untracked.txt'), 'not in scope\n');
+		const result = await service.approve(
+			fixture.repository,
+			proposal.id,
+			'commit-all',
+			'Commit synchronization and working changes'
+		);
+		assert.equal(result.status, 'committed');
+		assert.equal(await git(fixture.repository, 'show', 'HEAD:unrelated.txt'), 'include all tracked\n');
+		await assert.rejects(git(fixture.repository, 'show', 'HEAD:untracked.txt'));
+		assert.equal(await readFile(join(fixture.repository, 'untracked.txt'), 'utf8'), 'not in scope\n');
+		assert.equal(await git(fixture.repository, 'diff', '--cached', '--name-only'), '');
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('Git project changes exclude untracked specifications until they are staged', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const repositoryPath = await realpath(fixture.repository);
+		await writeFile(join(fixture.repository, 'hz/untracked.hz'), 'Not tracked yet.\n');
+		const before = await new GitService().inspectRepository(repositoryPath);
+		assert.equal(before.status, 'ready');
+		if (before.status === 'ready') assert.equal(before.changes.some((change) => change.path === 'hz/untracked.hz'), false);
+		await git(fixture.repository, 'add', 'hz/untracked.hz');
+		const after = await new GitService().inspectRepository(repositoryPath);
+		assert.equal(after.status, 'ready');
+		if (after.status === 'ready') assert.equal(after.changes.some((change) => change.path === 'hz/untracked.hz'), true);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('Git project changes recover an index-only deletion when the tracked file still exists', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const repositoryPath = await realpath(fixture.repository);
+		await git(fixture.repository, 'rm', '--cached', 'hz/change.hz');
+		const state = await new GitService().inspectRepository(repositoryPath);
+		assert.equal(state.status, 'ready');
+		if (state.status !== 'ready') return;
+		assert.deepEqual(
+			state.changes.find((change) => change.path === 'hz/change.hz'),
+			{ kind: 'modified', path: 'hz/change.hz' }
+		);
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -198,7 +392,7 @@ test('marks a proposal stale when an affected file drifts before approval', asyn
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'external drift';\n");
-		const result = await service.approve(fixture.repository, proposal.id, proposal.commitMessage);
+		const result = await service.approve(fixture.repository, proposal.id, 'commit-sync', proposal.commitMessage);
 		assert.equal(result.status, 'stale');
 		if (result.status === 'stale') assert.ok(result.reasons.some((reason) => reason.includes('src/keep.ts')));
 		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
@@ -212,6 +406,7 @@ test('marks a proposal stale when an affected file drifts before approval', asyn
 test('rolls back reviewed files and the ref when approval fails', async () => {
 	const fixture = await repositoryFixture();
 	try {
+		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n");
 		const statusBefore = await git(fixture.repository, 'status', '--porcelain=v1', '-z');
 		const indexBefore = await readFile(join(fixture.repository, '.git/index'));
 		const service = new ReconciliationService(
@@ -228,11 +423,11 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 		await assert.rejects(
-			service.approve(fixture.repository, proposal.id, proposal.commitMessage),
+			service.approve(fixture.repository, proposal.id, 'commit-sync', proposal.commitMessage),
 			/injected approval failure/
 		);
 		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
-		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'original';\n");
 		await assert.rejects(readFile(join(fixture.repository, 'src/create.ts')));
 		assert.equal(await readFile(join(fixture.repository, 'src/rename.ts'), 'utf8'), 'export const renamed = true;\n');
 		assert.equal(await readFile(join(fixture.repository, 'src/delete.ts'), 'utf8'), 'export const obsolete = true;\n');
@@ -265,7 +460,7 @@ test('rejects protected and ignored model operations without touching the reposi
 	}
 });
 
-test('cleans the isolated snapshot when reconciliation fails', async () => {
+test('cleans sparse proposal state when reconciliation fails', async () => {
 	const fixture = await repositoryFixture();
 	try {
 		const service = new ReconciliationService(new StubRunner(new Error('model failed')), fixture.proposals, 'git', highlighter);
@@ -322,48 +517,8 @@ test('parses the structured response without fixture-specific contracts', () => 
 	assert.equal(parsed.summary, 'Update the implementation for the changed value.');
 	assert.equal(parsed.operations.length, 4);
 	assert.match(parsed.operations[1].content ?? '', /nested: true/);
-	assert.equal(parsed.mappings.length, 1);
+	assert.equal(parsed.mappings.length, 0);
 	assert.equal(parseReconciliationResponse(`Proposal follows:\n${json}\nEnd of proposal.`).operations.length, 4);
 	assert.throws(() => parseReconciliationResponse('{"summary":"missing fields"}'), /invalid proposal/);
 	assert.throws(() => parseReconciliationResponse('I could not create a proposal.'), /malformed JSON/);
-});
-
-test('repository tools cannot read or search outside the isolated workspace', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'huzzah-tool-boundary-test-'));
-	const workspace = join(root, 'workspace');
-	try {
-		await mkdir(workspace);
-		await Promise.all([
-			writeFile(join(workspace, 'inside.ts'), 'export const inside = true;\n'),
-			writeFile(join(root, 'outside.txt'), 'outside secret\n')
-		]);
-		const tools = createRepositoryTools(workspace);
-		const readTool = tools.find((tool) => tool.name === 'read_repository_file');
-		const searchTool = tools.find((tool) => tool.name === 'search_repository');
-		assert.ok(readTool && searchTool);
-		const inside = await readTool.execute(
-			'read-inside',
-			{ path: 'inside.ts' } as never,
-			undefined,
-			undefined,
-			undefined as never
-		);
-		assert.match(String(inside.content[0]?.type === 'text' ? inside.content[0].text : ''), /inside = true/);
-		await assert.rejects(readTool.execute(
-			'read-outside',
-			{ path: '../outside.txt' } as never,
-			undefined,
-			undefined,
-			undefined as never
-		), /cannot leave/);
-		await assert.rejects(searchTool.execute(
-			'search-outside',
-			{ query: 'secret', path: '..' } as never,
-			undefined,
-			undefined,
-			undefined as never
-		), /cannot leave/);
-	} finally {
-		await rm(root, { recursive: true, force: true });
-	}
 });
