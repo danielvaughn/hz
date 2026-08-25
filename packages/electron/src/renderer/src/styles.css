@@ -146,18 +146,6 @@ button:focus-visible,
   color: #e2bd7a;
   background: rgba(217, 164, 80, 0.08);
 }
-.sync-button span {
-  display: grid;
-  place-items: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #17140e;
-  font-size: 8px;
-  letter-spacing: 0;
-}
 kbd {
   min-width: 20px;
   padding: 3px 5px;
@@ -441,14 +429,6 @@ kbd {
   margin: 0 7px;
   color: #464841;
 }
-.file-meta {
-  color: #60625b;
-  font-size: 8px;
-  letter-spacing: 0.09em;
-}
-.file-meta.problem {
-  color: var(--danger);
-}
 .editor-content {
   min-height: 0;
   overflow: hidden;
@@ -492,7 +472,6 @@ kbd {
   font: 700 7px/1 var(--font-mono);
   letter-spacing: 0.08em;
 }
-.highlight-result small { color: #666b64; font: inherit; }
 .highlight-result.error { justify-content: space-between; border-color: rgba(210, 123, 101, 0.3); color: #d58b77; }
 .highlight-result button {
   border: 0;

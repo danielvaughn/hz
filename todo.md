@@ -21,6 +21,6 @@
 
 ## file view
 
-[ ] "highlighted with" message doesn't need to exist, delete it
-[ ] "152 B | saved | metadata stale" delete this as well
-[ ] the sync button doesn't need the number of changed files, just always say "sync"
+[x] "highlighted with" message doesn't need to exist, delete it
+[x] "152 B | saved | metadata stale" delete this as well
+[x] the sync button doesn't need the number of changed files, just always say "sync"

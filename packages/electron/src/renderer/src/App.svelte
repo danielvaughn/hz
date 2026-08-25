@@ -362,10 +362,6 @@
 		fileMenu = { path: node.path, x: event.clientX, y: event.clientY };
 	}
 
-	function usageLabel(usage: InferenceUsage): string {
-		return `${usage.tokens.total.toLocaleString()} TOKENS · $${usage.estimatedCostUsd.toFixed(4)}`;
-	}
-
 	async function refreshOpenMetadata(): Promise<void> {
 		await Promise.all(tabs.filter((tab) => isSpecification(tab.path)).map((tab) => loadTabMetadata(tab.path)));
 	}
@@ -506,26 +502,6 @@
 		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	}
 	function displayPath(path: string): string { return path.split('/').slice(0, -1).join('/') || 'repository root'; }
-	function tabStatus(tab: OpenTab): string {
-		if (tab.conflict !== undefined) return 'CONFLICT';
-		if (tab.saveError) return 'SAVE FAILED';
-		if (tab.saving) return 'SAVING…';
-		if (tab.dirty) return 'EDITED';
-		return tab.preview?.kind === 'text' ? 'SAVED' : 'READ ONLY';
-	}
-	function metadataStatus(tab: OpenTab): string | null {
-		if (!isSpecification(tab.path)) return null;
-		if (tab.metadataLoading && !tab.metadata) return 'METADATA…';
-		if (!tab.metadata || tab.metadata.artifactStatus === 'missing') return 'METADATA MISSING';
-		if (tab.metadata.artifactStatus === 'invalid') return 'METADATA INVALID';
-		const statuses = [tab.metadata.highlighting.status, ...tab.metadata.sourceMaps.map((target) => target.status)];
-		if (tab.dirty || statuses.includes('stale')) return 'METADATA STALE';
-		if (statuses.includes('invalid')) return 'METADATA INVALID';
-		if (tab.metadata.sourceMaps.some((target) => target.status === 'missing')) return 'MAP TARGET MISSING';
-		if (tab.metadata.highlighting.status === 'missing') return 'HIGHLIGHTING MISSING';
-		return 'METADATA CURRENT';
-	}
-
 	onMount(() => {
 		const handleKeydown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape' && commandPaletteOpen) { commandPaletteOpen = false; return; }
@@ -574,7 +550,7 @@
 			</button>
 			<div class="repository-actions">
 				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
-				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}{#if specificationChanges.length > 0}<span>{specificationChanges.length}</span>{/if}</button>
+				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}</button>
 			</div>
 		</header>
 	{/if}
@@ -608,7 +584,7 @@
 				</div>{/if}
 
 				{#if activeTab}
-					<div class="file-bar"><div><span class="breadcrumb">{displayPath(activeTab.path)}</span><span class="breadcrumb-separator">/</span><strong>{activeTab.name}</strong></div><div class="file-bar-actions">{#if isSpecification(activeTab.path)}<button class="highlight-button" onclick={() => regenerateHighlighting(activeTab.path)} disabled={activeTab.highlighting?.status === 'running' || activeTab.conflict !== undefined}>{activeTab.highlighting?.status === 'running' ? 'HIGHLIGHTING…' : 'REGENERATE HIGHLIGHTING'}</button>{/if}{#if activeTab.preview}<span class:problem={activeTab.conflict !== undefined || !!activeTab.saveError || metadataStatus(activeTab)?.includes('STALE') || metadataStatus(activeTab)?.includes('INVALID') || metadataStatus(activeTab)?.includes('MISSING')} class="file-meta">{formatBytes(activeTab.preview.size)} · {tabStatus(activeTab)}{#if metadataStatus(activeTab)} · {metadataStatus(activeTab)}{/if}</span>{/if}</div></div>
+					<div class="file-bar"><div><span class="breadcrumb">{displayPath(activeTab.path)}</span><span class="breadcrumb-separator">/</span><strong>{activeTab.name}</strong></div><div class="file-bar-actions">{#if isSpecification(activeTab.path)}<button class="highlight-button" onclick={() => regenerateHighlighting(activeTab.path)} disabled={activeTab.highlighting?.status === 'running' || activeTab.conflict !== undefined}>{activeTab.highlighting?.status === 'running' ? 'HIGHLIGHTING…' : 'REGENERATE HIGHLIGHTING'}</button>{/if}</div></div>
 					<div class="editor-content">
 						{#if activeTab.state === 'loading'}
 							<div class="loading-file" aria-live="polite"><span class="loader-line"></span><span class="loader-line short"></span><span class="loader-line medium"></span><p>READING {activeTab.name.toUpperCase()}</p></div>
@@ -621,7 +597,7 @@
 								{:else if activeTab.saveError}
 									<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path)}>RETRY</button></div></div>
 								{/if}
-								{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path)}>RETRY</button></div>{:else if activeTab.highlighting?.status === 'complete' && activeTab.highlighting.model && activeTab.highlighting.usage}<div class="highlight-result"><span>HIGHLIGHTED WITH {activeTab.highlighting.model.provider} / {activeTab.highlighting.model.id}</span><small>{usageLabel(activeTab.highlighting.usage)}</small></div>{/if}
+								{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path)}>RETRY</button></div>{/if}
 								<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.status === 'current' ? activeTab.metadata.highlighting.marks ?? [] : []} onChange={(content) => editFile(activeTab.path, content)} />
 							</div>
 						{:else if activeTab.preview?.kind === 'unsupported'}
