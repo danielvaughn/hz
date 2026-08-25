@@ -11,10 +11,10 @@
 
 ## file navigator
 
-[ ] in the app header, get rid of the "new file" button
-[ ] add some way to add files within the file navigator
-[ ] the selected file has an yellowish background. it should be a neutral color.
-[ ] interactive elements should have cursor pointer
-[ ] above the file navigator is a region that says "FILES" with the name of the project underneath it. delete this.
-[ ] below that there is a "1 spec | 0 changed" - delete this too
-[ ] at the bottom of the file nav it says "WATCHING ... DARWIN". idk what this is, delete it
+[x] in the app header, get rid of the "new file" button
+[x] add some way to add files within the file navigator
+[x] the selected file has an yellowish background. it should be a neutral color.
+[x] interactive elements should have cursor pointer
+[x] above the file navigator is a region that says "FILES" with the name of the project underneath it. delete this.
+[x] below that there is a "1 spec | 0 changed" - delete this too
+[x] at the bottom of the file nav it says "WATCHING ... DARWIN". idk what this is, delete it

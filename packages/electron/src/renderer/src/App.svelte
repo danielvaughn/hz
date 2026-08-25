@@ -277,27 +277,6 @@
 		}
 	}
 
-	function projectStatus(): string {
-		if (projectActionError) return projectActionError;
-		if (!projectState) return 'READING HUZZAH PROJECT';
-		if (projectState.config.status === 'loading') return 'READING HUZZAH PROJECT';
-		if (projectState.config.status === 'missing') return 'HUZZAH NOT INITIALIZED';
-		if (projectState.config.status === 'invalid') return `CONFIG ERROR · ${projectState.config.message}`;
-		const git = projectState.git;
-		if (git.status === 'loading') return 'READING GIT STATUS';
-		if (git.status === 'not-repository') return 'NOT A GIT REPOSITORY';
-		if (git.status === 'wrong-root') return `OPEN GIT ROOT · ${git.repositoryRoot}`;
-		if (git.status === 'missing-head') return 'GIT REPOSITORY HAS NO HEAD';
-		if (git.status === 'unavailable') return 'GIT IS UNAVAILABLE';
-		if (git.status === 'error') return `GIT ERROR · ${git.message}`;
-		return `${projectState.config.specifications.length} SPEC${projectState.config.specifications.length === 1 ? '' : 'S'} · ${git.changes.length} CHANGED`;
-	}
-
-	function projectHasProblem(): boolean {
-		return !!projectActionError || projectState?.config.status === 'invalid' ||
-			(projectState?.git.status !== undefined && !['loading', 'ready'].includes(projectState.git.status));
-	}
-
 	function toggleDirectory(path: string): void {
 		const next = new Set(expandedPaths);
 		if (next.has(path)) next.delete(path);
@@ -592,7 +571,6 @@
 				<strong>{repository.name}</strong><span>{repository.path}</span>
 			</button>
 			<div class="repository-actions">
-				<button class="project-button new-file-button" onclick={showNewFile}>+ NEW FILE</button>
 				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
 				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}{#if specificationChanges.length > 0}<span>{specificationChanges.length}</span>{/if}</button>
 				<button class="close-repository-button" onclick={closeRepository}>CLOSE</button>
@@ -603,19 +581,21 @@
 	{#if repositoryState.status === 'ready' && repository}
 		<div class:review-open={reviewProposal !== null} class="workspace">
 			<aside class="sidebar">
-				<div class="panel-heading"><div><span>FILES</span><strong>{repository.name}</strong></div><span class="file-count">{visibleNodes.filter((node) => node.type === 'file').length}</span></div>
-				<div class:problem={projectHasProblem()} class="project-strip" title={projectStatus()}>{projectStatus()}</div>
-				<nav class="file-tree" aria-label="Repository files">
-					{#if repository.tree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
-						{#each visibleNodes as node (node.path)}
-							<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => openFileMenu(event, node)} title={node.path}>
-								{#if node.type === 'directory'}<svg class:expanded={expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
-								<span class="tree-name">{node.name}</span>
-							</button>
-						{/each}
-					{/if}
+				<nav class="file-navigator" aria-label="Repository files">
+					<div class="file-navigator-toolbar">
+						<button onclick={showNewFile} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
+					</div>
+					<div class="file-tree">
+						{#if repository.tree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
+							{#each visibleNodes as node (node.path)}
+								<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => openFileMenu(event, node)} title={node.path}>
+									{#if node.type === 'directory'}<svg class:expanded={expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
+									<span class="tree-name">{node.name}</span>
+								</button>
+							{/each}
+						{/if}
+					</div>
 				</nav>
-				<footer class="sidebar-footer"><span>WATCHING</span><span>{window.desktop.platform.toUpperCase()}</span></footer>
 			</aside>
 
 			<section class="editor-area">
