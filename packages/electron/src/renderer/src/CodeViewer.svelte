@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { LanguageDescription } from '@codemirror/language';
+	import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 	import { languages } from '@codemirror/language-data';
 	import { indentWithTab } from '@codemirror/commands';
 	import { Compartment, EditorState, StateEffect, StateField, type Range } from '@codemirror/state';
 	import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 	import { basicSetup } from 'codemirror';
+	import { tags } from '@lezer/highlight';
 	import { onMount } from 'svelte';
 	import type { HighlightCategory, HighlightMark } from '../../shared/desktop';
 
@@ -14,6 +15,19 @@
 	const language = new Compartment();
 	let languageRequest = 0;
 	const setHighlights = StateEffect.define<HighlightMark[]>();
+	const sourceHighlightStyle = HighlightStyle.define([
+		{ tag: tags.keyword, color: 'var(--syntax-keyword)' },
+		{ tag: [tags.function(tags.variableName), tags.labelName], color: 'var(--syntax-function)' },
+		{ tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--syntax-type)' },
+		{ tag: [tags.definition(tags.variableName), tags.propertyName, tags.attributeName], color: 'var(--syntax-property)' },
+		{ tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
+		{ tag: [tags.number, tags.bool, tags.null], color: 'var(--syntax-number)' },
+		{ tag: [tags.regexp, tags.escape], color: 'var(--syntax-regexp)' },
+		{ tag: [tags.operator, tags.punctuation], color: 'var(--syntax-operator)' },
+		{ tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--syntax-comment)', fontStyle: 'italic' },
+		{ tag: [tags.meta, tags.annotation], color: 'var(--syntax-meta)' },
+		{ tag: tags.invalid, color: 'var(--danger)', textDecoration: 'underline' }
+	]);
 
 	function highlightDecoration(category: HighlightCategory): Decoration {
 		return Decoration.mark({ class: `cm-intent-${category}` });
@@ -80,7 +94,7 @@
 			parent: host,
 			state: EditorState.create({
 				doc: content,
-				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), highlightField, theme, EditorView.updateListener.of((update) => {
+				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), syntaxHighlighting(sourceHighlightStyle), highlightField, theme, EditorView.updateListener.of((update) => {
 					if (update.docChanged) onChange?.(update.state.doc.toString());
 				})]
 			})

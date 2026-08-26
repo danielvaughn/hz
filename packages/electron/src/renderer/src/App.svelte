@@ -41,14 +41,28 @@
 		};
 	};
 	type VisibleNode = RepositoryTreeNode & { depth: number };
+	type EditorPaneState = {
+		tabs: OpenTab[];
+		activePath: string | null;
+		expandedPaths: Set<string>;
+	};
+	type LayoutDrag =
+		| { kind: 'navigator'; paneIndex: number; startX: number; startWidth: number; maxWidth: number }
+		| { kind: 'editors'; left: number; width: number };
+
+	function createEditorPane(expandedPaths = new Set<string>()): EditorPaneState {
+		return { tabs: [], activePath: null, expandedPaths };
+	}
 
 	let repositoryState = $state<RepositoryState>({ status: 'empty' });
 	let loadingRepository = $state(true);
 	let repositoryError = $state('');
-	let tabs = $state<OpenTab[]>([]);
-	let activePath = $state<string | null>(null);
-	let expandedPaths = $state(new Set<string>());
-	let showAllFiles = $state(false);
+	let editorPanes = $state<EditorPaneState[]>([createEditorPane(), createEditorPane()]);
+	let activePaneIndex = $state(0);
+	let modalPaneIndex = $state(0);
+	let navigatorWidths = $state([180, 180]);
+	let editorSplit = $state(50);
+	let layoutDrag = $state<LayoutDrag | null>(null);
 	let projectState = $state<HuzzahProjectState | null>(null);
 	let projectActionError = $state('');
 	let initializingProject = $state(false);
@@ -76,15 +90,95 @@
 	let synchronizationRun = 0;
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
-	let activeTab = $derived(tabs.find((tab) => tab.path === activePath) ?? null);
-	let hasSpecifications = $derived(treeContainsSpecification(repository?.tree ?? []));
-	let displayedTree = $derived(showAllFiles || !hasSpecifications
-		? repository?.tree ?? []
-		: specificationTree(repository?.tree ?? []));
-	let visibleNodes = $derived(flattenTree(displayedTree, expandedPaths));
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
 	let specificationChanges = $derived(projectState?.git.status === 'ready' ? projectState.git.changes : []);
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
+	let focusedTab = $derived(activeTabFor(editorPanes[activePaneIndex]));
+
+	function displayedTreeFor(paneIndex: number): RepositoryTreeNode[] {
+		return paneIndex === 0
+			? specificationTree(repository?.tree ?? [])
+			: sourceTree(repository?.tree ?? []);
+	}
+
+	function visibleNodesFor(pane: EditorPaneState, paneIndex: number): VisibleNode[] {
+		return flattenTree(displayedTreeFor(paneIndex), pane.expandedPaths);
+	}
+
+	function activeTabFor(pane: EditorPaneState): OpenTab | null {
+		return pane.tabs.find((tab) => tab.path === pane.activePath) ?? null;
+	}
+
+	function allOpenTabs(): OpenTab[] {
+		return editorPanes.flatMap((pane) => pane.tabs);
+	}
+
+	function clamp(value: number, minimum: number, maximum: number): number {
+		return Math.min(maximum, Math.max(minimum, value));
+	}
+
+	function beginNavigatorResize(event: PointerEvent, paneIndex: number): void {
+		event.preventDefault();
+		event.stopPropagation();
+		const workspaceBounds = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect();
+		if (!workspaceBounds) return;
+		layoutDrag = {
+			kind: 'navigator',
+			paneIndex,
+			startX: event.clientX,
+			startWidth: navigatorWidths[paneIndex],
+			maxWidth: Math.max(120, Math.min(360, workspaceBounds.width - 220))
+		};
+		startLayoutResize();
+	}
+
+	function beginEditorResize(event: PointerEvent): void {
+		event.preventDefault();
+		event.stopPropagation();
+		const bounds = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect();
+		if (!bounds) return;
+		layoutDrag = { kind: 'editors', left: bounds.left, width: bounds.width };
+		startLayoutResize();
+	}
+
+	function startLayoutResize(): void {
+		document.body.classList.add('layout-resizing');
+		window.addEventListener('pointermove', resizeLayout);
+		window.addEventListener('pointerup', finishLayoutResize, { once: true });
+	}
+
+	function resizeLayout(event: PointerEvent): void {
+		if (!layoutDrag) return;
+		if (layoutDrag.kind === 'navigator') {
+			navigatorWidths[layoutDrag.paneIndex] = clamp(
+				layoutDrag.startWidth + event.clientX - layoutDrag.startX,
+				120,
+				layoutDrag.maxWidth
+			);
+			return;
+		}
+		const minimumPaneWidth = Math.min(280, layoutDrag.width / 2);
+		const leftWidth = clamp(event.clientX - layoutDrag.left, minimumPaneWidth, layoutDrag.width - minimumPaneWidth);
+		editorSplit = leftWidth / layoutDrag.width * 100;
+	}
+
+	function finishLayoutResize(): void {
+		layoutDrag = null;
+		document.body.classList.remove('layout-resizing');
+		window.removeEventListener('pointermove', resizeLayout);
+	}
+
+	function resizeNavigatorWithKeyboard(event: KeyboardEvent, paneIndex: number): void {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		navigatorWidths[paneIndex] = clamp(navigatorWidths[paneIndex] + (event.key === 'ArrowLeft' ? -10 : 10), 120, 360);
+	}
+
+	function resizeEditorsWithKeyboard(event: KeyboardEvent): void {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		editorSplit = clamp(editorSplit + (event.key === 'ArrowLeft' ? -2 : 2), 25, 75);
+	}
 
 	function flattenTree(nodes: RepositoryTreeNode[], expanded: Set<string>, depth = 0): VisibleNode[] {
 		return nodes.flatMap((node) => {
@@ -110,6 +204,18 @@
 			const children = specificationTree(node.children ?? []);
 			return children.length > 0 ? [{ ...node, children }] : [];
 		});
+	}
+
+	function sourceTree(nodes: RepositoryTreeNode[]): RepositoryTreeNode[] {
+		return nodes.flatMap((node): RepositoryTreeNode[] => {
+			if (node.type === 'file') return isSpecificationFile(node) ? [] : [node];
+			const children = sourceTree(node.children ?? []);
+			return children.length > 0 ? [{ ...node, children }] : [];
+		});
+	}
+
+	function paneAcceptsPath(paneIndex: number, path: string): boolean {
+		return paneIndex === 0 ? path.toLowerCase().endsWith('.hz') : !path.toLowerCase().endsWith('.hz');
 	}
 
 	function specificationDirectoryPaths(nodes: RepositoryTreeNode[]): string[] {
@@ -186,13 +292,16 @@
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
 			reviewProposal = null;
-			showAllFiles = false;
-			tabs = [];
-			activePath = null;
 			const specificationDirectories = specificationDirectoryPaths(nextState.repository.tree);
-			expandedPaths = new Set(specificationDirectories.length > 0
+			const pseudocodeExpandedPaths = new Set(specificationDirectories.length > 0
 				? specificationDirectories
 				: nextState.repository.tree.filter((node) => node.type === 'directory').slice(0, 2).map((node) => node.path));
+			const sourceExpandedPaths = new Set(sourceTree(nextState.repository.tree)
+				.filter((node) => node.type === 'directory' && node.path !== '.huzzah')
+				.slice(0, 2)
+				.map((node) => node.path));
+			editorPanes = [createEditorPane(pseudocodeExpandedPaths), createEditorPane(sourceExpandedPaths)];
+			activePaneIndex = 0;
 			projectState = null;
 			void loadProjectState(nextState.repository.path);
 		}
@@ -210,7 +319,7 @@
 		}
 	}
 
-	function confirmDiscardChanges(scope: string, candidates = tabs): boolean {
+	function confirmDiscardChanges(scope: string, candidates = allOpenTabs()): boolean {
 		if (candidates.some((tab) => tab.saving)) {
 			window.alert('A file save is still in progress. Try again when it finishes.');
 			return false;
@@ -244,27 +353,32 @@
 			projectState = null;
 			reviewProposal = null;
 			newFileOpen = false;
-			tabs = [];
-			activePath = null;
-			expandedPaths = new Set();
+			editorPanes = [createEditorPane(), createEditorPane()];
+			activePaneIndex = 0;
 			repositoryError = '';
 		} catch (error) {
 			repositoryError = errorMessage(error);
 		}
 	}
 
-	function suggestedFilePath(directory?: string): string {
-		if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.hz`;
-		if (projectState?.config.status === 'ready' && projectState.config.specifications.length === 0) {
-			return `${projectState.config.specDirectory}/untitled.hz`;
+	function suggestedFilePath(directory?: string, paneIndex = activePaneIndex): string {
+		if (paneIndex === 0) {
+			if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.hz`;
+			if (projectState?.config.status === 'ready' && projectState.config.specifications.length === 0) {
+				return `${projectState.config.specDirectory}/untitled.hz`;
+			}
+			return 'untitled.hz';
 		}
+		if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.txt`;
+		const activePath = editorPanes[paneIndex]?.activePath;
 		const activeDirectory = activePath?.split('/').slice(0, -1).join('/') ?? '';
-		const extension = activePath?.toLowerCase().endsWith('.hz') ? '.hz' : '.txt';
+		const extension = activePath?.split('/').at(-1)?.includes('.') ? `.${activePath.split('.').at(-1)}` : '.txt';
 		return `${activeDirectory ? `${activeDirectory}/` : ''}untitled${extension}`;
 	}
 
-	function showNewFile(directory?: string): void {
-		newFilePath = suggestedFilePath(directory);
+	function showNewFile(directory?: string, paneIndex = activePaneIndex): void {
+		modalPaneIndex = paneIndex;
+		newFilePath = suggestedFilePath(directory, paneIndex);
 		newFileError = '';
 		newFileOpen = true;
 		void tick().then(() => {
@@ -274,7 +388,8 @@
 		});
 	}
 
-	function showNewFolder(directory: string): void {
+	function showNewFolder(directory: string, paneIndex = activePaneIndex): void {
+		modalPaneIndex = paneIndex;
 		newFolderPath = `${directory ? `${directory}/` : ''}new-folder`;
 		newFolderError = '';
 		newFolderOpen = true;
@@ -295,8 +410,8 @@
 				repositoryPath: repository.path,
 				path: newFolderPath
 			});
-			expandedPaths = new Set([...expandedPaths, path]);
-			showAllFiles = true;
+			const pane = editorPanes[modalPaneIndex];
+			pane.expandedPaths = new Set([...pane.expandedPaths, path]);
 			newFolderOpen = false;
 		} catch (error) {
 			newFolderError = errorMessage(error);
@@ -317,8 +432,10 @@
 			});
 			const pathParts = preview.path.split('/');
 			const directories = pathParts.slice(0, -1).map((_, index) => pathParts.slice(0, index + 1).join('/'));
-			expandedPaths = new Set([...expandedPaths, ...directories]);
-			tabs = [...tabs, {
+			const targetPaneIndex = preview.path.toLowerCase().endsWith('.hz') ? 0 : 1;
+			const pane = editorPanes[targetPaneIndex];
+			pane.expandedPaths = new Set([...pane.expandedPaths, ...directories]);
+			pane.tabs = [...pane.tabs, {
 				path: preview.path,
 				name: pathParts.at(-1) ?? preview.path,
 				state: 'ready',
@@ -326,7 +443,8 @@
 				buffer: preview.content,
 				dirty: false
 			}];
-			activePath = preview.path;
+			pane.activePath = preview.path;
+			activePaneIndex = targetPaneIndex;
 			newFileOpen = false;
 		} catch (error) {
 			newFileError = errorMessage(error);
@@ -350,7 +468,7 @@
 
 	async function openReview(): Promise<void> {
 		if (!repository || !canSync || loadingReview) return;
-		if (tabs.some((tab) => tab.dirty || tab.saving || tab.conflict !== undefined)) {
+		if (allOpenTabs().some((tab) => tab.dirty || tab.saving || tab.conflict !== undefined)) {
 			projectActionError = 'Save or resolve all open file changes before reviewing synchronization.';
 			return;
 		}
@@ -429,40 +547,43 @@
 		}
 	}
 
-	function toggleDirectory(path: string): void {
-		const next = new Set(expandedPaths);
+	function toggleDirectory(path: string, paneIndex: number): void {
+		const pane = editorPanes[paneIndex];
+		const next = new Set(pane.expandedPaths);
 		if (next.has(path)) next.delete(path);
 		else next.add(path);
-		expandedPaths = next;
+		pane.expandedPaths = next;
 	}
 
 	function isSpecification(path: string): boolean {
 		return projectState?.config.status === 'ready' && projectState.config.specifications.includes(path);
 	}
 
-	async function loadTabMetadata(path: string): Promise<void> {
-		if (!isSpecification(path) || !tabs.some((tab) => tab.path === path)) return;
+	async function loadTabMetadata(path: string, paneIndex: number): Promise<void> {
+		const pane = editorPanes[paneIndex];
+		if (!isSpecification(path) || !pane.tabs.some((tab) => tab.path === path)) return;
 		const request = ++metadataRequest;
-		tabs = tabs.map((tab) => tab.path === path ? { ...tab, metadataLoading: true, metadataRequest: request } : tab);
+		pane.tabs = pane.tabs.map((tab) => tab.path === path ? { ...tab, metadataLoading: true, metadataRequest: request } : tab);
 		try {
 			const metadata = await window.desktop.getGeneratedMetadata(path);
-			tabs = tabs.map((tab) => {
+			pane.tabs = pane.tabs.map((tab) => {
 				if (tab.path !== path || tab.metadataRequest !== request) return tab;
 				const nextMetadata = tab.dirty ? staleMetadata(metadata) : preserveEditedHighlighting(metadata, tab.metadata);
 				return { ...tab, metadata: nextMetadata, metadataLoading: false };
 			});
 		} catch {
-			tabs = tabs.map((tab) => tab.path === path && tab.metadataRequest === request ? { ...tab, metadataLoading: false } : tab);
+			pane.tabs = pane.tabs.map((tab) => tab.path === path && tab.metadataRequest === request ? { ...tab, metadataLoading: false } : tab);
 		}
 	}
 
-	async function regenerateHighlighting(path: string): Promise<void> {
+	async function regenerateHighlighting(path: string, paneIndex = activePaneIndex): Promise<void> {
 		if (!repository || !isSpecification(path)) return;
 		commandPaletteOpen = false;
-		const tab = tabs.find((candidate) => candidate.path === path);
+		const pane = editorPanes[paneIndex];
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
 		if (!tab || tab.preview?.kind !== 'text' || tab.conflict !== undefined) return;
-		if (tab.dirty && !(await saveTab(path))) return;
-		tabs = tabs.map((candidate) => candidate.path === path
+		if (tab.dirty && !(await saveTab(path, paneIndex))) return;
+		pane.tabs = pane.tabs.map((candidate) => candidate.path === path
 			? { ...candidate, highlighting: { status: 'running' } }
 			: candidate);
 		try {
@@ -470,27 +591,28 @@
 				repositoryPath: repository.path,
 				specificationPath: path
 			});
-			tabs = tabs.map((candidate) => candidate.path === path ? {
+			pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? {
 				...candidate,
 				metadata: result.metadata,
 				metadataLoading: false,
 				highlighting: { status: 'complete', model: result.model, usage: result.usage }
 			} : candidate);
 		} catch (error) {
-			tabs = tabs.map((candidate) => candidate.path === path
+			pane.tabs = pane.tabs.map((candidate) => candidate.path === path
 				? { ...candidate, highlighting: { status: 'error', error: errorMessage(error) } }
 				: candidate);
 		}
 	}
 
-	async function openRepositoryContextMenu(event: MouseEvent, node: RepositoryTreeNode): Promise<void> {
+	async function openRepositoryContextMenu(event: MouseEvent, node: RepositoryTreeNode, paneIndex: number): Promise<void> {
 		event.preventDefault();
+		activePaneIndex = paneIndex;
 		try {
 			const action = await window.desktop.showRepositoryContextMenu({ path: node.path, type: node.type });
 			switch (action) {
-				case 'new-file': showNewFile(node.path); break;
-				case 'new-folder': showNewFolder(node.path); break;
-				case 'open': await openFile(node); break;
+				case 'new-file': showNewFile(node.path, paneIndex); break;
+				case 'new-folder': showNewFolder(node.path, paneIndex); break;
+				case 'open': await openFile(node, paneIndex); break;
 				case 'reveal': await revealFile(node.path); break;
 				case 'copy-path': await copyPath(node.path, 'absolute'); break;
 				case 'copy-relative-path': await copyPath(node.path, 'relative'); break;
@@ -534,15 +656,38 @@
 				path: originalPath,
 				name: renameFileName
 			});
-			tabs = tabs.map((tab) => tab.path === originalPath ? {
-				...tab,
-				path: nextPath,
-				name: nextPath.split('/').at(-1) ?? nextPath,
-				preview: tab.preview ? { ...tab.preview, path: nextPath } : undefined,
-				metadata: undefined,
-				highlighting: undefined
-			} : tab);
-			if (activePath === originalPath) activePath = nextPath;
+			let movedTab: OpenTab | undefined;
+			let movedWasActive = false;
+			for (const [paneIndex, pane] of editorPanes.entries()) {
+				const originalIndex = pane.tabs.findIndex((tab) => tab.path === originalPath);
+				if (originalIndex < 0) continue;
+				const updatedTab: OpenTab = {
+					...pane.tabs[originalIndex],
+					path: nextPath,
+					name: nextPath.split('/').at(-1) ?? nextPath,
+					preview: pane.tabs[originalIndex].preview ? { ...pane.tabs[originalIndex].preview, path: nextPath } : undefined,
+					metadata: undefined,
+					highlighting: undefined
+				};
+				if (paneAcceptsPath(paneIndex, nextPath)) {
+					pane.tabs = pane.tabs.map((tab) => tab.path === originalPath ? updatedTab : tab);
+					if (pane.activePath === originalPath) pane.activePath = nextPath;
+					continue;
+				}
+				movedTab = updatedTab;
+				movedWasActive ||= pane.activePath === originalPath;
+				pane.tabs = pane.tabs.filter((tab) => tab.path !== originalPath);
+				if (pane.activePath === originalPath) pane.activePath = pane.tabs[Math.min(originalIndex, pane.tabs.length - 1)]?.path ?? null;
+			}
+			if (movedTab) {
+				const targetPaneIndex = nextPath.toLowerCase().endsWith('.hz') ? 0 : 1;
+				const targetPane = editorPanes[targetPaneIndex];
+				if (!targetPane.tabs.some((tab) => tab.path === nextPath)) targetPane.tabs = [...targetPane.tabs, movedTab];
+				if (movedWasActive) {
+					targetPane.activePath = nextPath;
+					activePaneIndex = targetPaneIndex;
+				}
+			}
 			renameFileOpen = false;
 		} catch (error) {
 			renameFileError = errorMessage(error);
@@ -553,25 +698,29 @@
 
 	async function deleteFile(path: string): Promise<void> {
 		if (!repository) return;
-		const tabIndex = tabs.findIndex((tab) => tab.path === path);
-		const tab = tabs[tabIndex];
-		if (tab?.saving) {
+		const matchingTabs = editorPanes.flatMap((pane) => pane.tabs.filter((tab) => tab.path === path));
+		if (matchingTabs.some((tab) => tab.saving)) {
 			window.alert('A file save is still in progress. Try again when it finishes.');
 			return;
 		}
-		if (tab && !confirmDiscardChanges(`and delete ${tab.name}`, [tab])) return;
+		if (matchingTabs.length > 0 && !confirmDiscardChanges(`and delete ${matchingTabs[0].name}`, matchingTabs)) return;
 		if (!window.confirm(`Delete ${path}? This cannot be undone.`)) return;
 		try {
 			await window.desktop.deleteFile({ repositoryPath: repository.path, path });
-			tabs = tabs.filter((candidate) => candidate.path !== path);
-			if (activePath === path) activePath = tabs[Math.min(tabIndex, tabs.length - 1)]?.path ?? null;
+			for (const pane of editorPanes) {
+				const tabIndex = pane.tabs.findIndex((tab) => tab.path === path);
+				pane.tabs = pane.tabs.filter((candidate) => candidate.path !== path);
+				if (pane.activePath === path) pane.activePath = pane.tabs[Math.min(tabIndex, pane.tabs.length - 1)]?.path ?? null;
+			}
 		} catch (error) {
 			window.alert(errorMessage(error));
 		}
 	}
 
 	async function refreshOpenMetadata(): Promise<void> {
-		await Promise.all(tabs.filter((tab) => isSpecification(tab.path)).map((tab) => loadTabMetadata(tab.path)));
+		await Promise.all(editorPanes.flatMap((pane, paneIndex) =>
+			pane.tabs.filter((tab) => isSpecification(tab.path)).map((tab) => loadTabMetadata(tab.path, paneIndex))
+		));
 	}
 
 	function staleMetadata(metadata: GeneratedMetadataState | undefined): GeneratedMetadataState | undefined {
@@ -595,49 +744,54 @@
 		return { ...metadata, highlighting: previous.highlighting };
 	}
 
-	async function openFile(node: RepositoryTreeNode): Promise<void> {
-		if (node.type !== 'file') return;
-		if (tabs.some((tab) => tab.path === node.path)) { activePath = node.path; return; }
-		tabs = [...tabs, { path: node.path, name: node.name, state: 'loading' }];
-		activePath = node.path;
+	async function openFile(node: RepositoryTreeNode, paneIndex: number): Promise<void> {
+		if (node.type !== 'file' || !paneAcceptsPath(paneIndex, node.path)) return;
+		activePaneIndex = paneIndex;
+		const pane = editorPanes[paneIndex];
+		if (pane.tabs.some((tab) => tab.path === node.path)) { pane.activePath = node.path; return; }
+		pane.tabs = [...pane.tabs, { path: node.path, name: node.name, state: 'loading' }];
+		pane.activePath = node.path;
 		try {
 			const preview = await window.desktop.readFile(node.path);
-			tabs = tabs.map((tab) => tab.path === node.path ? { ...tab, state: 'ready', preview, buffer: preview.kind === 'text' ? preview.content : undefined } : tab);
-			void loadTabMetadata(node.path);
+			pane.tabs = pane.tabs.map((tab) => tab.path === node.path ? { ...tab, state: 'ready', preview, buffer: preview.kind === 'text' ? preview.content : undefined } : tab);
+			void loadTabMetadata(node.path, paneIndex);
 		} catch (error) {
-			tabs = tabs.map((tab) => tab.path === node.path ? { ...tab, state: 'error', error: errorMessage(error) } : tab);
+			pane.tabs = pane.tabs.map((tab) => tab.path === node.path ? { ...tab, state: 'error', error: errorMessage(error) } : tab);
 		}
 	}
 
-	function editFile(path: string, content: string): void {
-		const tab = tabs.find((candidate) => candidate.path === path);
+	function editFile(path: string, content: string, paneIndex: number): void {
+		activePaneIndex = paneIndex;
+		const pane = editorPanes[paneIndex];
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
 		if (!tab || tab.preview?.kind !== 'text' || tab.conflict !== undefined) return;
 		const dirty = content !== tab.preview.content;
-		tabs = tabs.map((candidate) => candidate.path === path ? {
+		pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? {
 			...candidate,
 			buffer: content,
 			dirty,
 			saveError: undefined,
 			metadata: dirty ? staleMetadata(candidate.metadata) : candidate.metadata
 		} : candidate);
-		if (!dirty && isSpecification(path)) void loadTabMetadata(path);
+		if (!dirty && isSpecification(path)) void loadTabMetadata(path, paneIndex);
 	}
 
-	async function saveTab(path: string): Promise<boolean> {
-		const tab = tabs.find((candidate) => candidate.path === path);
+	async function saveTab(path: string, paneIndex = activePaneIndex): Promise<boolean> {
+		const pane = editorPanes[paneIndex];
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
 		if (tab?.saving) return false;
 		if (!tab?.dirty) return !tab?.conflict && !tab?.saveError;
 		if (!repository || tab.preview?.kind !== 'text' || tab.buffer === undefined || tab.conflict !== undefined) return false;
 		const content = tab.buffer;
 		const expectedRevision = tab.preview.revision;
-		tabs = tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: true, saveError: undefined } : candidate);
+		pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: true, saveError: undefined } : candidate);
 		try {
 			const result = await window.desktop.writeFile({ repositoryPath: repository.path, path, content, expectedRevision });
 			if (result.status === 'conflict') {
-				tabs = tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: false, dirty: true, conflict: result.disk } : candidate);
+				pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: false, dirty: true, conflict: result.disk } : candidate);
 				return false;
 			}
-			tabs = tabs.map((candidate) => {
+			pane.tabs = pane.tabs.map((candidate) => {
 				if (candidate.path !== path) return candidate;
 				const dirty = candidate.buffer !== content;
 				return { ...candidate, preview: result.preview, saving: false, dirty, saveError: undefined };
@@ -645,51 +799,57 @@
 			void refreshOpenMetadata();
 			return true;
 		} catch (error) {
-			tabs = tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: false, dirty: true, saveError: errorMessage(error) } : candidate);
+			pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? { ...candidate, saving: false, dirty: true, saveError: errorMessage(error) } : candidate);
 			return false;
 		}
 	}
 
-	async function closeTab(event: MouseEvent, path: string): Promise<void> {
+	async function closeTab(event: MouseEvent, path: string, paneIndex: number): Promise<void> {
 		event.stopPropagation();
-		const originalIndex = tabs.findIndex((tab) => tab.path === path);
-		const tab = tabs[originalIndex];
+		activePaneIndex = paneIndex;
+		const pane = editorPanes[paneIndex];
+		const originalIndex = pane.tabs.findIndex((tab) => tab.path === path);
+		const tab = pane.tabs[originalIndex];
 		if (!tab || tab.saving || !confirmDiscardChanges(`in ${tab.name}`, [tab])) return;
-		const wasActive = activePath === path;
-		tabs = tabs.filter((tab) => tab.path !== path);
-		if (wasActive) activePath = tabs[Math.min(originalIndex, tabs.length - 1)]?.path ?? null;
+		const wasActive = pane.activePath === path;
+		pane.tabs = pane.tabs.filter((tab) => tab.path !== path);
+		if (wasActive) pane.activePath = pane.tabs[Math.min(originalIndex, pane.tabs.length - 1)]?.path ?? null;
 	}
 
 	async function handleRepositoryChange(change: RepositoryChange): Promise<void> {
 		if (!repository || change.repositoryPath !== repository.path) return;
 		if (change.kind === 'tree') {
 			const filePaths = new Set(collectFilePaths(change.tree));
-			tabs = tabs.map((tab) => {
-				if (filePaths.has(tab.path) || tab.state === 'loading') return tab;
-				if (tab.dirty || tab.saving) return { ...tab, conflict: null, dirty: true };
-				return { ...tab, state: 'error', error: 'This file was renamed or deleted outside Huzzah.' };
-			});
+			for (const pane of editorPanes) {
+				pane.tabs = pane.tabs.map((tab) => {
+					if (filePaths.has(tab.path) || tab.state === 'loading') return tab;
+					if (tab.dirty || tab.saving) return { ...tab, conflict: null, dirty: true };
+					return { ...tab, state: 'error', error: 'This file was renamed or deleted outside Huzzah.' };
+				});
+			}
 			repositoryState = { status: 'ready', repository: { ...repository, tree: change.tree } };
 			void refreshOpenMetadata();
 			return;
 		}
 		void refreshOpenMetadata();
-		const tab = tabs.find((candidate) => candidate.path === change.path);
-		if (!tab || tab.preview?.kind !== 'text') return;
+		const hasOpenTextTab = editorPanes.some((pane) => pane.tabs.some((tab) => tab.path === change.path && tab.preview?.kind === 'text'));
+		if (!hasOpenTextTab) return;
 		let disk: FilePreview | null = null;
 		if (change.change !== 'deleted') {
 			try { disk = await window.desktop.readFile(change.path); } catch { disk = null; }
 		}
-		const current = tabs.find((candidate) => candidate.path === change.path);
-		if (!current) return;
-		if (current.dirty || current.saving) {
-			tabs = tabs.map((candidate) => candidate.path === change.path ? { ...candidate, conflict: disk, dirty: true } : candidate);
-			return;
-		}
-		if (disk?.kind === 'text') {
-			tabs = tabs.map((candidate) => candidate.path === change.path ? { ...candidate, preview: disk as TextPreview, buffer: disk.content, dirty: false, saveError: undefined } : candidate);
-		} else {
-			tabs = tabs.map((candidate) => candidate.path === change.path ? { ...candidate, state: 'error', error: change.change === 'deleted' ? 'This file was deleted outside Huzzah.' : 'This file is no longer editable text.' } : candidate);
+		for (const pane of editorPanes) {
+			const current = pane.tabs.find((candidate) => candidate.path === change.path);
+			if (!current) continue;
+			if (current.dirty || current.saving) {
+				pane.tabs = pane.tabs.map((candidate) => candidate.path === change.path ? { ...candidate, conflict: disk, dirty: true } : candidate);
+				continue;
+			}
+			if (disk?.kind === 'text') {
+				pane.tabs = pane.tabs.map((candidate) => candidate.path === change.path ? { ...candidate, preview: disk as TextPreview, buffer: disk.content, dirty: false, saveError: undefined } : candidate);
+			} else {
+				pane.tabs = pane.tabs.map((candidate) => candidate.path === change.path ? { ...candidate, state: 'error', error: change.change === 'deleted' ? 'This file was deleted outside Huzzah.' : 'This file is no longer editable text.' } : candidate);
+			}
 		}
 	}
 
@@ -697,31 +857,34 @@
 		return nodes.flatMap((node) => node.type === 'file' ? [node.path] : collectFilePaths(node.children ?? []));
 	}
 
-	function useDiskVersion(path: string): void {
-		const tab = tabs.find((candidate) => candidate.path === path);
+	function useDiskVersion(path: string, paneIndex: number): void {
+		const pane = editorPanes[paneIndex];
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
 		if (tab?.conflict?.kind !== 'text') return;
 		const disk = tab.conflict;
-		tabs = tabs.map((candidate) => candidate.path === path ? { ...candidate, preview: disk, buffer: disk.content, conflict: undefined, dirty: false, saveError: undefined } : candidate);
-		void loadTabMetadata(path);
+		pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? { ...candidate, preview: disk, buffer: disk.content, conflict: undefined, dirty: false, saveError: undefined } : candidate);
+		void loadTabMetadata(path, paneIndex);
 	}
 
-	function keepLocalVersion(path: string): void {
-		const tab = tabs.find((candidate) => candidate.path === path);
+	function keepLocalVersion(path: string, paneIndex: number): void {
+		const pane = editorPanes[paneIndex];
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
 		if (tab?.conflict?.kind !== 'text') return;
 		const disk = tab.conflict;
-		tabs = tabs.map((candidate) => candidate.path === path ? { ...candidate, preview: disk, conflict: undefined, dirty: true, saveError: undefined } : candidate);
-		void saveTab(path);
+		pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? { ...candidate, preview: disk, conflict: undefined, dirty: true, saveError: undefined } : candidate);
+		void saveTab(path, paneIndex);
 	}
 
-	function retrySave(path: string): void { void saveTab(path); }
+	function retrySave(path: string, paneIndex: number): void { void saveTab(path, paneIndex); }
 	function formatBytes(bytes: number): string {
 		if (bytes < 1024) return `${bytes} B`;
 		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	}
-	function displayPath(path: string): string { return path.split('/').slice(0, -1).join('/') || 'repository root'; }
 	onMount(() => {
 		const handleKeydown = (event: KeyboardEvent) => {
+			const activePane = editorPanes[activePaneIndex];
+			const activePath = activePane?.activePath;
 			if (event.key === 'Escape' && commandPaletteOpen) { commandPaletteOpen = false; return; }
 			if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
 				event.preventDefault(); commandPaletteOpen = true; return;
@@ -731,8 +894,8 @@
 			if (event.key === 'Escape' && renameFileOpen) { renameFileOpen = false; return; }
 			if (event.key === 'Escape' && reviewProposal) { void rejectReview(); return; }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void chooseRepository(); }
-			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath); }
-			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && activePath) { event.preventDefault(); void saveTab(activePath); }
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath, activePaneIndex); }
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && activePath) { event.preventDefault(); void saveTab(activePath, activePaneIndex); }
 		};
 		window.addEventListener('keydown', handleKeydown);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
@@ -749,7 +912,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); window.removeEventListener('keydown', handleKeydown); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 
@@ -775,57 +938,82 @@
 
 	{#if repositoryState.status === 'ready' && repository}
 		<div class:review-open={reviewProposal !== null || (loadingReview && reviewProposal === null)} class="workspace">
-			<aside class="sidebar">
-				<nav class="file-navigator" aria-label="Repository files">
-					<div class="file-navigator-toolbar">
-						<button class="new-file-button" onclick={() => showNewFile()} aria-label="Create a new file"><span aria-hidden="true">+</span> NEW FILE</button>
-						{#if hasSpecifications}<button class="file-filter-button" aria-pressed={showAllFiles} aria-label={showAllFiles ? 'Show only .hz files' : 'Show all repository files'} onclick={() => showAllFiles = !showAllFiles}>{showAllFiles ? '.HZ ONLY' : 'SHOW ALL'}</button>{/if}
-					</div>
-					<div class="file-tree">
-						{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
-							{#each visibleNodes as node (node.path)}
-								<button class:active={node.type === 'file' && activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path) : openFile(node)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node)} title={node.path}>
-									{#if node.type === 'directory'}<svg class:expanded={expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
-									<span class="tree-name">{node.name}</span>
-								</button>
-							{/each}
-						{/if}
-					</div>
-				</nav>
-			</aside>
+			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>
+				{#each editorPanes as pane, editorIndex}
+					{@const activeTab = activeTabFor(pane)}
+					{@const displayedTree = displayedTreeFor(editorIndex)}
+					<div class:active={activePaneIndex === editorIndex} class="editor-workspace" style={`grid-template-columns: ${navigatorWidths[editorIndex]}px 5px minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => activePaneIndex = editorIndex}>
+						<aside class="sidebar">
+							<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
+								<div class="file-tree">
+									{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
+										{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
+											<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
+												{#if node.type === 'directory'}<svg class:expanded={pane.expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
+												<span class="tree-name">{node.name}</span>
+											</button>
+										{/each}
+									{/if}
+								</div>
+							</nav>
+						</aside>
+						<button
+							class="column-resize navigator-resize"
+							class:dragging={layoutDrag?.kind === 'navigator' && layoutDrag.paneIndex === editorIndex}
+							aria-label={`Resize ${editorIndex === 0 ? 'left' : 'right'} file navigator`}
+							type="button"
+							title="Drag to resize file navigator"
+							onpointerdown={(event) => beginNavigatorResize(event, editorIndex)}
+							onkeydown={(event) => resizeNavigatorWithKeyboard(event, editorIndex)}
+							ondblclick={() => navigatorWidths[editorIndex] = 180}
+						><span></span></button>
 
-			<section class="editor-area">
-				{#if tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
-					{#each tabs as tab (tab.path)}<div class:active={tab.path === activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
-						<button class="tab-select" role="tab" aria-selected={tab.path === activePath} onclick={() => activePath = tab.path}><span class:dirty={tab.dirty} class="tab-file-mark"></span><span>{tab.name}</span></button>
-						<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path)}>×</button>
-					</div>{/each}
-				</div>{/if}
+						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
+							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
+								{#each pane.tabs as tab (tab.path)}<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
+									<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}><span class:dirty={tab.dirty} class="tab-file-mark"></span><span>{tab.name}</span></button>
+									<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}>×</button>
+								</div>{/each}
+							</div>{/if}
 
-				{#if activeTab}
-					<div class="file-bar"><div><span class="breadcrumb">{displayPath(activeTab.path)}</span><span class="breadcrumb-separator">/</span><strong>{activeTab.name}</strong></div><div class="file-bar-actions">{#if isSpecification(activeTab.path)}<button class="highlight-button" onclick={() => regenerateHighlighting(activeTab.path)} disabled={activeTab.highlighting?.status === 'running' || activeTab.conflict !== undefined}>{activeTab.highlighting?.status === 'running' ? 'HIGHLIGHTING…' : 'REGENERATE HIGHLIGHTING'}</button>{/if}</div></div>
-					<div class="editor-content">
-						{#if activeTab.state === 'loading'}
-							<div class="loading-file" aria-live="polite"><span class="loader-line"></span><span class="loader-line short"></span><span class="loader-line medium"></span><p>READING {activeTab.name.toUpperCase()}</p></div>
-						{:else if activeTab.state === 'error'}
-							<div class="message-state error-state"><span class="state-code">FILE / ERROR</span><h2>Couldn’t keep this file open.</h2><p>{activeTab.error}</p></div>
-						{:else if activeTab.preview?.kind === 'text'}
-							<div class="text-editor-shell">
-								{#if activeTab.conflict !== undefined}
-									<div class="conflict-banner" role="alert"><div><strong>FILE CHANGED ON DISK</strong><span>{activeTab.conflict ? 'Choose which version to keep. Huzzah did not overwrite the external edit.' : 'The file was removed outside Huzzah. Your edit remains open and has not been written.'}</span></div>{#if activeTab.conflict?.kind === 'text'}<div class="banner-actions"><button onclick={() => useDiskVersion(activeTab.path)}>USE DISK</button><button class="primary" onclick={() => keepLocalVersion(activeTab.path)}>KEEP MINE</button></div>{/if}</div>
-								{:else if activeTab.saveError}
-									<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path)}>RETRY</button></div></div>
-								{/if}
-								{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path)}>RETRY</button></div>{/if}
-								<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.marks ?? []} onChange={(content) => editFile(activeTab.path, content)} />
-							</div>
-						{:else if activeTab.preview?.kind === 'unsupported'}
-							{#if activeTab.preview.content !== null}<div class="unsupported-header"><span>PLAIN TEXT PREVIEW</span>{activeTab.preview.reason}</div><pre class="plain-preview">{activeTab.preview.content}</pre>
-							{:else}<div class="message-state unsupported-state"><span class="binary-glyph" aria-hidden="true">01</span><span class="state-code">UNSUPPORTED / {formatBytes(activeTab.preview.size)}</span><h2>Preview unavailable.</h2><p>{activeTab.preview.reason}</p></div>{/if}
-						{/if}
+							{#if activeTab}
+								<div class="editor-content">
+									{#if activeTab.state === 'loading'}
+										<div class="loading-file" aria-live="polite"><span class="loader-line"></span><span class="loader-line short"></span><span class="loader-line medium"></span><p>READING {activeTab.name.toUpperCase()}</p></div>
+									{:else if activeTab.state === 'error'}
+										<div class="message-state error-state"><span class="state-code">FILE / ERROR</span><h2>Couldn’t keep this file open.</h2><p>{activeTab.error}</p></div>
+									{:else if activeTab.preview?.kind === 'text'}
+										<div class="text-editor-shell">
+											{#if activeTab.conflict !== undefined}
+												<div class="conflict-banner" role="alert"><div><strong>FILE CHANGED ON DISK</strong><span>{activeTab.conflict ? 'Choose which version to keep. Huzzah did not overwrite the external edit.' : 'The file was removed outside Huzzah. Your edit remains open and has not been written.'}</span></div>{#if activeTab.conflict?.kind === 'text'}<div class="banner-actions"><button onclick={() => useDiskVersion(activeTab.path, editorIndex)}>USE DISK</button><button class="primary" onclick={() => keepLocalVersion(activeTab.path, editorIndex)}>KEEP MINE</button></div>{/if}</div>
+											{:else if activeTab.saveError}
+												<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path, editorIndex)}>RETRY</button></div></div>
+											{/if}
+											{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path, editorIndex)}>RETRY</button></div>{/if}
+											<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.marks ?? []} onChange={(content) => editFile(activeTab.path, content, editorIndex)} />
+										</div>
+									{:else if activeTab.preview?.kind === 'unsupported'}
+										{#if activeTab.preview.content !== null}<div class="unsupported-header"><span>PLAIN TEXT PREVIEW</span>{activeTab.preview.reason}</div><pre class="plain-preview">{activeTab.preview.content}</pre>
+										{:else}<div class="message-state unsupported-state"><span class="binary-glyph" aria-hidden="true">01</span><span class="state-code">UNSUPPORTED / {formatBytes(activeTab.preview.size)}</span><h2>Preview unavailable.</h2><p>{activeTab.preview.reason}</p></div>{/if}
+									{/if}
+								</div>
+							{:else}<div class="welcome-state"></div>{/if}
+						</section>
 					</div>
-				{:else}<div class="welcome-state"></div>{/if}
-			</section>
+					{#if editorIndex === 0}
+						<button
+							class="column-resize editor-resize"
+							class:dragging={layoutDrag?.kind === 'editors'}
+							aria-label="Resize editor columns"
+							type="button"
+							title="Drag to resize editors"
+							onpointerdown={beginEditorResize}
+							onkeydown={resizeEditorsWithKeyboard}
+							ondblclick={() => editorSplit = 50}
+						><span></span></button>
+					{/if}
+				{/each}
+			</div>
 			{#if loadingReview && reviewProposal === null}
 				<aside class="synchronization-panel" aria-label="Synchronization in progress">
 					<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
@@ -864,8 +1052,8 @@
 	<div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) commandPaletteOpen = false; }}>
 		<div class="command-palette" role="dialog" aria-modal="true" aria-label="Command palette">
 			<header><span>COMMAND PALETTE</span><kbd>{shortcutKey}⇧P</kbd></header>
-			<button disabled={!activeTab || !isSpecification(activeTab.path) || activeTab.highlighting?.status === 'running'} onclick={() => activeTab && regenerateHighlighting(activeTab.path)}>
-				<strong>Regenerate Highlighting</strong><span>{activeTab && isSpecification(activeTab.path) ? activeTab.path : 'Open a specification to run this command'}</span>
+			<button disabled={!focusedTab || !isSpecification(focusedTab.path) || focusedTab.highlighting?.status === 'running'} onclick={() => focusedTab && regenerateHighlighting(focusedTab.path, activePaneIndex)}>
+				<strong>Regenerate Highlighting</strong><span>{focusedTab && isSpecification(focusedTab.path) ? focusedTab.path : 'Open a specification to run this command'}</span>
 			</button>
 		</div>
 	</div>
