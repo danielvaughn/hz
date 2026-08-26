@@ -228,16 +228,14 @@ kbd {
   background: #74776f;
   content: "";
 }
-.tree-row svg {
+.tree-row .tree-chevron {
   width: 12px;
   height: 12px;
   flex: 0 0 auto;
-  fill: none;
   stroke: #676960;
-  stroke-width: 1.5;
   transition: transform 140ms ease;
 }
-.tree-row svg.expanded {
+.tree-row .tree-chevron.expanded {
   transform: rotate(90deg);
 }
 .tree-name {
@@ -250,43 +248,9 @@ kbd {
   width: 12px;
   flex: 0 0 auto;
 }
-.folder-icon {
-  position: relative;
-  width: 12px;
-  height: 9px;
+.tree-icon {
   flex: 0 0 auto;
-  border: 1px solid #77766a;
-  border-radius: 1px;
-}
-.folder-icon::before {
-  position: absolute;
-  top: -4px;
-  left: -1px;
-  width: 6px;
-  height: 4px;
-  border: 1px solid #77766a;
-  border-bottom: 0;
-  border-radius: 1px 1px 0 0;
-  content: "";
-}
-.file-icon {
-  position: relative;
-  width: 10px;
-  height: 13px;
-  flex: 0 0 auto;
-  border: 1px solid #62645c;
-  border-radius: 1px;
-}
-.file-icon::after {
-  position: absolute;
-  right: -1px;
-  top: -1px;
-  width: 4px;
-  height: 4px;
-  border-left: 1px solid #62645c;
-  border-bottom: 1px solid #62645c;
-  background: var(--panel);
-  content: "";
+  color: #77766a;
 }
 .tree-empty {
   padding: 26px 18px;
@@ -1268,15 +1232,11 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   width: 10px;
   flex: 0 0 auto;
   color: #73756d;
-  font: 16px/1 var(--font-mono);
-  text-align: center;
   transform: rotate(0deg);
   transition: transform 140ms ease;
 }
 .review-tree-chevron.expanded { transform: rotate(90deg); }
 .review-tree-indent { width: 10px; flex: 0 0 auto; }
-.review-tree-row .folder-icon,
-.review-tree-row .file-icon { transform: scale(0.9); }
 .proposal-diff { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: #121311; }
 .proposal-diff > header {
   display: flex;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { ArrowUpRight, ChevronRight, File as FileIcon, Folder, X } from '@lucide/svelte';
 	import type {
 		FilePreview,
 		GeneratedMetadataState,
@@ -949,7 +950,7 @@
 									{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
 										{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
 											<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
-												{#if node.type === 'directory'}<svg class:expanded={pane.expandedPaths.has(node.path)} viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="tree-spacer"></span><span class="file-icon" aria-hidden="true"></span>{/if}
+												{#if node.type === 'directory'}<ChevronRight class={`tree-chevron${pane.expandedPaths.has(node.path) ? ' expanded' : ''}`} size={12} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="tree-spacer"></span><FileIcon class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{/if}
 												<span class="tree-name">{node.name}</span>
 											</button>
 										{/each}
@@ -972,7 +973,7 @@
 							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
 								{#each pane.tabs as tab (tab.path)}<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
 									<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}><span class:dirty={tab.dirty} class="tab-file-mark"></span><span>{tab.name}</span></button>
-									<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}>×</button>
+									<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}><X size={14} strokeWidth={1.5} aria-hidden="true" /></button>
 								</div>{/each}
 							</div>{/if}
 
@@ -1040,7 +1041,7 @@
 			<div class="launch-copy">
 				<h1>Welcome to Huzzah</h1>
 				<p>Open a local repository to browse and edit supported text files in a focused workspace.</p>
-				<button class="launch-action" onclick={chooseRepository} disabled={loadingRepository}><span>{loadingRepository ? 'RESTORING WORKSPACE…' : 'OPEN A REPOSITORY'}</span><strong>↗</strong></button>
+				<button class="launch-action" onclick={chooseRepository} disabled={loadingRepository}><span>{loadingRepository ? 'RESTORING WORKSPACE…' : 'OPEN A REPOSITORY'}</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
 				{#if repositoryState.status === 'missing'}<div class="notice"><strong>RECENT REPOSITORY NOT FOUND</strong><span>{repositoryState.path}</span></div>{/if}
 				{#if repositoryError}<div class="notice error-notice"><strong>COULDN’T OPEN REPOSITORY</strong><span>{repositoryError}</span></div>{/if}
 			</div>
@@ -1063,7 +1064,7 @@
 	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !creatingFile) newFileOpen = false; }}>
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-file-title">
 			<form onsubmit={submitNewFile}>
-				<header><div><span>FILES / CREATE</span><h2 id="new-file-title">New file</h2></div><button type="button" aria-label="Close new file dialog" onclick={() => newFileOpen = false} disabled={creatingFile}>×</button></header>
+				<header><div><span>FILES / CREATE</span><h2 id="new-file-title">New file</h2></div><button type="button" aria-label="Close new file dialog" onclick={() => newFileOpen = false} disabled={creatingFile}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
 				<label for="new-file-path">PATH RELATIVE TO REPOSITORY</label>
 				<input id="new-file-path" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
 				{#if newFileError}<p class="new-file-error" role="alert">{newFileError}</p>{:else}<p>Missing parent directories will be created automatically.</p>{/if}
@@ -1077,7 +1078,7 @@
 	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !creatingFolder) newFolderOpen = false; }}>
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-folder-title">
 			<form onsubmit={submitNewFolder}>
-				<header><div><span>FILES / CREATE</span><h2 id="new-folder-title">New folder</h2></div><button type="button" aria-label="Close new folder dialog" onclick={() => newFolderOpen = false} disabled={creatingFolder}>×</button></header>
+				<header><div><span>FILES / CREATE</span><h2 id="new-folder-title">New folder</h2></div><button type="button" aria-label="Close new folder dialog" onclick={() => newFolderOpen = false} disabled={creatingFolder}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
 				<label for="new-folder-path">PATH RELATIVE TO REPOSITORY</label>
 				<input id="new-folder-path" bind:value={newFolderPath} spellcheck="false" autocomplete="off" disabled={creatingFolder} />
 				{#if newFolderError}<p class="new-file-error" role="alert">{newFolderError}</p>{:else}<p>The new folder will be created inside the selected folder.</p>{/if}
@@ -1091,7 +1092,7 @@
 	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !renamingFile) renameFileOpen = false; }}>
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-file-title">
 			<form onsubmit={submitRenameFile}>
-				<header><div><span>FILES / RENAME</span><h2 id="rename-file-title">Rename file</h2></div><button type="button" aria-label="Close rename file dialog" onclick={() => renameFileOpen = false} disabled={renamingFile}>×</button></header>
+				<header><div><span>FILES / RENAME</span><h2 id="rename-file-title">Rename file</h2></div><button type="button" aria-label="Close rename file dialog" onclick={() => renameFileOpen = false} disabled={renamingFile}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
 				<label for="rename-file-name">NEW FILE NAME</label>
 				<input id="rename-file-name" bind:value={renameFileName} spellcheck="false" autocomplete="off" disabled={renamingFile} />
 				{#if renameFileError}<p class="new-file-error" role="alert">{renameFileError}</p>{:else}<p>{renameFilePath}</p>{/if}

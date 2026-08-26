@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { ChevronRight, File as FileIcon, Folder, TriangleAlert } from '@lucide/svelte';
 	import type {
 		ApprovalMode,
 		ProposalFileOperation,
@@ -143,7 +144,7 @@
 	{:else if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
 			<span class="error-code">PROPOSAL / {proposal.status === 'stale' ? 'STALE' : 'INVALID'}</span>
-			<div class="error-glyph">!</div>
+			<div class="error-glyph"><TriangleAlert size={25} strokeWidth={1.5} aria-hidden="true" /></div>
 			<h3>{proposal.title}</h3>
 			<p>{proposal.message}</p>
 			{#if proposal.status === 'stale'}<ul>{#each proposal.reasons as reason}<li>{reason}</li>{/each}</ul>{/if}
@@ -174,7 +175,7 @@
 							style={`--tree-depth: ${node.depth}`}
 							onclick={() => node.type === 'directory' ? toggleReviewDirectory(node.path) : selectedId = node.file.id}
 						>
-							{#if node.type === 'directory'}<span class:expanded={expandedReviewPaths.has(node.path)} class="review-tree-chevron">›</span><span class="folder-icon" aria-hidden="true"></span>{:else}<span class="review-tree-indent"></span><span class="file-icon" aria-hidden="true"></span>{/if}
+							{#if node.type === 'directory'}<ChevronRight class={`review-tree-chevron${expandedReviewPaths.has(node.path) ? ' expanded' : ''}`} size={11} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="review-tree-indent"></span><FileIcon class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{/if}
 							<strong>{node.name}</strong>{#if node.type === 'file'}<small class={`operation-kind ${node.file.kind}`}>{node.file.kind.toUpperCase()}</small>{/if}
 						</button>
 					{/each}
