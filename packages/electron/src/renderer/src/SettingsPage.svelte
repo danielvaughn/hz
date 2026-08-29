@@ -150,7 +150,7 @@
 <style>
 	.settings-page {
 		display: grid;
-		grid-template-rows: 52px minmax(0, 1fr);
+		grid-template-rows: 38px minmax(0, 1fr);
 		width: 100%;
 		height: 100%;
 		background: var(--void);
@@ -159,9 +159,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0 16px 0 20px;
+		padding: 0 16px 0 var(--traffic-light-inset);
 		border-bottom: 1px solid var(--line);
 		background: #10110f;
+		-webkit-app-region: drag;
 	}
 	.settings-titlebar h1 {
 		margin: 0;
@@ -181,6 +182,7 @@
 		background: var(--panel-raised);
 		color: var(--text-secondary);
 		cursor: pointer;
+		-webkit-app-region: no-drag;
 	}
 	.settings-titlebar button:hover {
 		border-color: #3a3b35;

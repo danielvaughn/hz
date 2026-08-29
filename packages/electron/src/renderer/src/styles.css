@@ -30,6 +30,7 @@
   --syntax-meta: #a797bd;
   --font-display: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", monospace;
+  --traffic-light-inset: 78px;
 }
 
 * {
@@ -74,20 +75,25 @@ button:focus-visible,
   background: var(--void);
 }
 .app-shell.has-header {
-  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-rows: 38px minmax(0, 1fr);
 }
 .titlebar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(var(--traffic-light-inset), 1fr) auto minmax(var(--traffic-light-inset), 1fr);
   align-items: stretch;
   border-bottom: 1px solid var(--line);
   background: #10110f;
+  -webkit-app-region: drag;
+}
+.titlebar button {
+  -webkit-app-region: no-drag;
 }
 .repository-identity {
+  grid-column: 2;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  justify-self: start;
+  justify-self: center;
   gap: 10px;
   max-width: 100%;
   min-width: 0;
@@ -131,6 +137,7 @@ button:focus-visible,
   color: var(--text);
 }
 .repository-actions {
+  grid-column: 3;
   justify-self: end;
   display: flex;
   height: 100%;
@@ -1417,9 +1424,6 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 }
 
 @media (max-width: 1050px) {
-  .titlebar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   .repository-identity span {
     display: none;
   }

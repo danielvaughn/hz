@@ -426,6 +426,7 @@ function registerDesktopIpc(): void {
 function createWindow(): void {
 	const window = new BrowserWindow({
 		title: 'Huzzah',
+		titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
 		width: 1440,
 		height: 900,
 		minWidth: 900,
