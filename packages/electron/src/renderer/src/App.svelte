@@ -16,6 +16,7 @@
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
+	import SettingsPage from './SettingsPage.svelte';
 	import { fileTypeIconUrl } from './file-icons';
 	import { sourcePathsForSelection, sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
 
@@ -1116,7 +1117,7 @@
 <svelte:head><title>{activePage === 'settings' ? 'Settings — Huzzah' : repository ? `${repository.name} — Huzzah` : 'Huzzah'}</title></svelte:head>
 
 {#if activePage === 'settings'}
-	<main class="settings-page" aria-label="Settings"></main>
+	<SettingsPage onDone={() => activePage = 'workspace'} />
 {:else}
 <main class:has-header={repository !== null} class="app-shell">
 	{#if repository}
