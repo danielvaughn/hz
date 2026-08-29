@@ -10,11 +10,13 @@
 		RepositoryChange,
 		RepositoryState,
 		RepositoryTreeNode,
-		ReviewProposal
+		ReviewProposal,
+		SourceRange
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 	import { fileTypeIconUrl } from './file-icons';
+	import { sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
 
 	const SYNCHRONIZATION_LIMIT = 92;
 	const SYNCHRONIZATION_FRAME_INTERVAL = 80;
@@ -64,6 +66,7 @@
 	let modalPaneIndex = $state(0);
 	let navigatorWidths = $state([180, 180]);
 	let rightNavigatorVisible = $state(false);
+	let specificationSelection = $state<SpecificationSelection | null>(null);
 	let editorSplit = $state(50);
 	let layoutDrag = $state<LayoutDrag | null>(null);
 	let projectState = $state<HuzzahProjectState | null>(null);
@@ -290,6 +293,7 @@
 	function applyRepositoryState(nextState: RepositoryState): void {
 		stopSynchronizationProgress(true);
 		loadingReview = false;
+		specificationSelection = null;
 		repositoryState = nextState;
 		repositoryError = '';
 		if (nextState.status === 'ready') {
@@ -783,6 +787,17 @@
 		if (!dirty && isSpecification(path)) void loadTabMetadata(path, paneIndex);
 	}
 
+	function updateSpecificationSelection(path: string, range: SourceRange | null): void {
+		specificationSelection = range ? { path, range } : null;
+	}
+
+	function sourceMapHighlightsFor(tab: OpenTab): SourceRange[] {
+		if (!specificationSelection || editorPanes[0].activePath !== specificationSelection.path) return [];
+		if (hasUnsavedChanges(tab) || tab.conflict !== undefined) return [];
+		const specificationTab = editorPanes[0].tabs.find((candidate) => candidate.path === specificationSelection?.path);
+		return sourceRangesForSelection(specificationTab?.metadata, specificationSelection, tab.path);
+	}
+
 	async function saveTab(path: string, paneIndex = activePaneIndex): Promise<boolean> {
 		const pane = editorPanes[paneIndex];
 		const tab = pane.tabs.find((candidate) => candidate.path === path);
@@ -1012,7 +1027,14 @@
 												<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path, editorIndex)}>RETRY</button></div></div>
 											{/if}
 											{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path, editorIndex)}>RETRY</button></div>{/if}
-											<CodeViewer path={activeTab.path} content={activeTab.buffer ?? activeTab.preview.content} highlights={activeTab.metadata?.highlighting.marks ?? []} onChange={(content) => editFile(activeTab.path, content, editorIndex)} />
+											<CodeViewer
+												path={activeTab.path}
+												content={activeTab.buffer ?? activeTab.preview.content}
+												highlights={activeTab.metadata?.highlighting.marks ?? []}
+												sourceMapHighlights={editorIndex === 1 ? sourceMapHighlightsFor(activeTab) : []}
+												onChange={(content) => editFile(activeTab.path, content, editorIndex)}
+												onSelectionChange={editorIndex === 0 ? (range) => updateSpecificationSelection(activeTab.path, range) : undefined}
+											/>
 										</div>
 									{:else if activeTab.preview?.kind === 'unsupported'}
 										{#if activeTab.preview.content !== null}<div class="unsupported-header"><span>PLAIN TEXT PREVIEW</span>{activeTab.preview.reason}</div><pre class="plain-preview">{activeTab.preview.content}</pre>

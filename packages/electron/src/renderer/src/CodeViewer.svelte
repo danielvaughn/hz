@@ -7,14 +7,23 @@
 	import { basicSetup } from 'codemirror';
 	import { tags } from '@lezer/highlight';
 	import { onMount } from 'svelte';
-	import type { HighlightCategory, HighlightMark } from '../../shared/desktop';
+	import type { HighlightCategory, HighlightMark, SourcePosition, SourceRange } from '../../shared/desktop';
 
-	let { content, path, highlights = [], onChange }: { content: string; path: string; highlights?: HighlightMark[]; onChange?: (content: string) => void } = $props();
+	let { content, path, highlights = [], sourceMapHighlights = [], onChange, onSelectionChange }: {
+		content: string;
+		path: string;
+		highlights?: HighlightMark[];
+		sourceMapHighlights?: SourceRange[];
+		onChange?: (content: string) => void;
+		onSelectionChange?: (selection: SourceRange | null) => void;
+	} = $props();
 	let host: HTMLDivElement;
 	let view: EditorView | null = null;
+	let renderedPath = '';
 	const language = new Compartment();
 	let languageRequest = 0;
 	const setHighlights = StateEffect.define<HighlightMark[]>();
+	const setSourceMapHighlights = StateEffect.define<SourceRange[]>();
 	const sourceHighlightStyle = HighlightStyle.define([
 		{ tag: tags.keyword, color: 'var(--syntax-keyword)' },
 		{ tag: [tags.function(tags.variableName), tags.labelName], color: 'var(--syntax-function)' },
@@ -50,6 +59,62 @@
 		provide: (field) => EditorView.decorations.from(field)
 	});
 
+	function positionToOffset(doc: EditorState['doc'], position: SourcePosition): number | null {
+		if (position.line < 1 || position.line > doc.lines) return null;
+		const line = doc.line(position.line);
+		if (position.column < 0 || position.column > line.length) return null;
+		return line.from + position.column;
+	}
+
+	function sourceMapDecorations(doc: EditorState['doc'], ranges: SourceRange[]): DecorationSet {
+		const decorations: Range<Decoration>[] = [];
+		const highlightedLines = new Set<number>();
+		for (const range of ranges) {
+			const from = positionToOffset(doc, range.from);
+			const to = positionToOffset(doc, range.to);
+			if (from === null || to === null || to < from) continue;
+			let lastLine = range.to.line;
+			if (range.to.column === 0 && lastLine > range.from.line) lastLine -= 1;
+			for (let lineNumber = range.from.line; lineNumber <= lastLine; lineNumber += 1) {
+				if (highlightedLines.has(lineNumber)) continue;
+				highlightedLines.add(lineNumber);
+				decorations.push(Decoration.line({ class: 'cm-source-map-line' }).range(doc.line(lineNumber).from));
+			}
+			if (to > from) decorations.push(Decoration.mark({ class: 'cm-source-map-range' }).range(from, to));
+		}
+		return Decoration.set(decorations, true);
+	}
+
+	const sourceMapField = StateField.define<DecorationSet>({
+		create: () => Decoration.none,
+		update(decorations, transaction) {
+			let next = decorations.map(transaction.changes);
+			for (const effect of transaction.effects) {
+				if (effect.is(setSourceMapHighlights)) next = sourceMapDecorations(transaction.state.doc, effect.value);
+			}
+			return next;
+		},
+		provide: (field) => EditorView.decorations.from(field)
+	});
+
+	function selectedSourceRange(state: EditorState): SourceRange | null {
+		const selection = state.selection.main;
+		if (selection.empty) {
+			const line = state.doc.lineAt(selection.head);
+			if (line.text.trim().length === 0) return null;
+			return {
+				from: { line: line.number, column: 0 },
+				to: { line: line.number, column: line.length }
+			};
+		}
+		const fromLine = state.doc.lineAt(selection.from);
+		const toLine = state.doc.lineAt(selection.to);
+		return {
+			from: { line: fromLine.number, column: selection.from - fromLine.from },
+			to: { line: toLine.number, column: selection.to - toLine.from }
+		};
+	}
+
 	async function applyLanguage(filePath: string): Promise<void> {
 		const request = ++languageRequest;
 		const description = filePath.toLowerCase().endsWith('.hz')
@@ -84,27 +149,45 @@
 			'.cm-intent-comment': { color: '#77746e', fontStyle: 'italic' },
 			'.cm-intent-directive': { color: '#d6d3d1', fontWeight: '600' },
 			'.cm-intent-resource': { color: '#77aaa0' },
-			'.cm-intent-modifier': { color: '#b5a5d2' }
+			'.cm-intent-modifier': { color: '#b5a5d2' },
+			'.cm-source-map-line': {
+				backgroundColor: 'rgba(217, 164, 80, 0.028)',
+				boxShadow: 'inset 2px 0 0 rgba(217, 164, 80, 0.38)'
+			},
+			'.cm-source-map-range': {
+				backgroundColor: 'rgba(217, 164, 80, 0.065)',
+				borderRadius: '2px'
+			}
 		},
 		{ dark: true }
 	);
 
 	onMount(() => {
+		renderedPath = path;
 		view = new EditorView({
 			parent: host,
 			state: EditorState.create({
 				doc: content,
-				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), syntaxHighlighting(sourceHighlightStyle), highlightField, theme, EditorView.updateListener.of((update) => {
+				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), syntaxHighlighting(sourceHighlightStyle), highlightField, sourceMapField, theme, EditorView.updateListener.of((update) => {
 					if (update.docChanged) onChange?.(update.state.doc.toString());
+					if (update.selectionSet || update.docChanged) onSelectionChange?.(selectedSourceRange(update.state));
 				})]
 			})
 		});
+		onSelectionChange?.(selectedSourceRange(view.state));
 		return () => { view?.destroy(); view = null; };
 	});
 
 	$effect(() => {
-		if (!view || view.state.doc.toString() === content) return;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
+		if (!view) return;
+		const pathChanged = renderedPath !== path;
+		const contentChanged = view.state.doc.toString() !== content;
+		if (!pathChanged && !contentChanged) return;
+		renderedPath = path;
+		view.dispatch({
+			...(contentChanged ? { changes: { from: 0, to: view.state.doc.length, insert: content } } : {}),
+			...(pathChanged ? { selection: { anchor: 0 } } : {})
+		});
 	});
 
 	$effect(() => {
@@ -114,6 +197,11 @@
 	$effect(() => {
 		if (view) view.dispatch({ effects: setHighlights.of(highlights) });
 	});
+
+	$effect(() => {
+		if (view) view.dispatch({ effects: setSourceMapHighlights.of(sourceMapHighlights) });
+	});
+
 </script>
 
 <div class="code-viewer" bind:this={host}></div>
