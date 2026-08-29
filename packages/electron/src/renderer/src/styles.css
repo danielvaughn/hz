@@ -152,10 +152,6 @@ button:focus-visible,
 .initialize-button {
   color: #c9a96f;
 }
-.sync-button.available {
-  color: #e2bd7a;
-  background: rgba(217, 164, 80, 0.08);
-}
 kbd {
   min-width: 20px;
   padding: 3px 5px;
@@ -276,6 +272,13 @@ kbd {
   min-width: 0;
   min-height: 0;
 }
+.editor-divider {
+  position: relative;
+  z-index: 3;
+  width: 5px;
+  min-width: 5px;
+  min-height: 0;
+}
 button.column-resize {
   position: relative;
   z-index: 2;
@@ -303,6 +306,41 @@ button.column-resize {
 }
 .column-resize:focus-visible {
   outline-offset: -1px;
+}
+.divider-sync {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid #3c3e37;
+  border-radius: 50%;
+  background: #171814;
+  color: #696b63;
+  cursor: default;
+  box-shadow: 0 0 0 5px #121311;
+  transform: translate(-50%, -50%);
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.divider-sync.available {
+  border-color: #78643a;
+  background: #292318;
+  color: #e2bd7a;
+  cursor: pointer;
+  box-shadow: 0 0 0 5px #121311, 0 0 20px rgba(217, 164, 80, 0.1);
+}
+.divider-sync.available:hover:not(:disabled) {
+  border-color: #a18449;
+  background: #352b1b;
+  color: #f0cc8a;
+}
+.divider-sync:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .tabs {
   display: flex;

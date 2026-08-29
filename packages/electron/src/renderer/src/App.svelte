@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ArrowUpRight, ChevronRight, File as FileIcon, Folder, X } from '@lucide/svelte';
+	import { ArrowUpRight, ChevronRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
 	import type {
 		FilePreview,
 		GeneratedMetadataState,
@@ -136,7 +136,7 @@
 	function beginEditorResize(event: PointerEvent): void {
 		event.preventDefault();
 		event.stopPropagation();
-		const bounds = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect();
+		const bounds = (event.currentTarget as HTMLElement).closest('.editor-columns')?.getBoundingClientRect();
 		if (!bounds) return;
 		layoutDrag = { kind: 'editors', left: bounds.left, width: bounds.width };
 		startLayoutResize();
@@ -932,7 +932,6 @@
 			</button>
 			<div class="repository-actions">
 				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
-				<button class="project-button sync-button" class:available={canSync} onclick={() => openReview()} disabled={!canSync || loadingReview}>{loadingReview ? 'PREPARING…' : 'SYNC'}</button>
 			</div>
 		</header>
 	{/if}
@@ -1002,16 +1001,27 @@
 						</section>
 					</div>
 					{#if editorIndex === 0}
-						<button
-							class="column-resize editor-resize"
-							class:dragging={layoutDrag?.kind === 'editors'}
-							aria-label="Resize editor columns"
-							type="button"
-							title="Drag to resize editors"
-							onpointerdown={beginEditorResize}
-							onkeydown={resizeEditorsWithKeyboard}
-							ondblclick={() => editorSplit = 50}
-						><span></span></button>
+						<div class="editor-divider">
+							<button
+								class="column-resize editor-resize"
+								class:dragging={layoutDrag?.kind === 'editors'}
+								aria-label="Resize editor columns"
+								type="button"
+								title="Drag to resize editors"
+								onpointerdown={beginEditorResize}
+								onkeydown={resizeEditorsWithKeyboard}
+								ondblclick={() => editorSplit = 50}
+							><span></span></button>
+							<button
+								class:available={canSync}
+								class="divider-sync"
+								type="button"
+								aria-label={loadingReview ? 'Preparing synchronization review' : 'Synchronize editor panes'}
+								title={canSync ? 'Review and synchronize changes' : 'No specification changes to synchronize'}
+								onclick={() => openReview()}
+								disabled={!canSync || loadingReview}
+							><ChevronsRight size={17} strokeWidth={1.75} aria-hidden="true" /></button>
+						</div>
 					{/if}
 				{/each}
 			</div>
