@@ -14,6 +14,7 @@
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
+	import { fileTypeIconUrl } from './file-icons';
 
 	const SYNCHRONIZATION_LIMIT = 92;
 	const SYNCHRONIZATION_FRAME_INTERVAL = 80;
@@ -970,10 +971,16 @@
 
 						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
 							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
-								{#each pane.tabs as tab (tab.path)}<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
-									<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}><span class:dirty={tab.dirty} class="tab-file-mark"></span><span>{tab.name}</span></button>
-									<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}><X size={14} strokeWidth={1.5} aria-hidden="true" /></button>
-								</div>{/each}
+								{#each pane.tabs as tab (tab.path)}
+									{@const fileIconUrl = fileTypeIconUrl(tab.path)}
+									<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
+										<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}>
+											{#if fileIconUrl}<span class:dirty={tab.dirty} class="tab-file-type-icon"><img src={fileIconUrl} alt="" aria-hidden="true" /></span>{:else}<span class:dirty={tab.dirty} class="tab-file-mark"></span>{/if}
+											<span>{tab.name}</span>
+										</button>
+										<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}><X size={14} strokeWidth={1.5} aria-hidden="true" /></button>
+									</div>
+								{/each}
 							</div>{/if}
 
 							{#if activeTab}
