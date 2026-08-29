@@ -138,8 +138,9 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 
-		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'modify']);
+		assert.deepEqual(proposal.operations.map((operation) => operation.kind), ['modify', 'create', 'rename', 'delete', 'create']);
 		assert.equal(proposal.operations.at(-1)?.generatedMetadata, true);
+		assert.equal(proposal.highlighting[0]?.marks?.[0]?.category, 'action');
 		assert.ok(proposal.operations.every((operation) => operation.binary || operation.diff.length > 0 || operation.kind === 'rename'));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'deletion' && line.text.includes('manual')));
 		assert.ok(proposal.operations[0].diff.some((line) => line.kind === 'addition' && line.text.includes('manual-and-synced')));
@@ -168,8 +169,7 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 		assert.equal(await readFile(join(fixture.repository, 'src/delete.ts'), 'utf8'), 'export const obsolete = true;\n');
 		await service.reject(fixture.repository, proposal.id);
 		const liveMetadata = await loadGeneratedMetadata(fixture.repository, 'hz/change.hz');
-		assert.equal(liveMetadata.highlighting.status, 'current');
-		assert.equal(liveMetadata.highlighting.marks?.[0]?.category, 'action');
+		assert.equal(liveMetadata.artifactStatus, 'missing');
 		assert.deepEqual(await readdir(fixture.proposals), []);
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
@@ -196,6 +196,44 @@ test('keeps an otherwise valid proposal reviewable when source mapping coverage 
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
 
 		await service.reject(fixture.repository, proposal.id);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('retries proposal highlighting without writing generated metadata to the live repository', async () => {
+	const fixture = await repositoryFixture();
+	let attempts = 0;
+	const retryHighlighter = {
+		async generate(text: string) {
+			attempts += 1;
+			if (attempts === 1) throw new Error('temporary highlighting failure');
+			return highlighter.generate(text);
+		}
+	};
+	try {
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()),
+			fixture.proposals,
+			'git',
+			retryHighlighter
+		);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		assert.equal(proposal.highlighting[0]?.status, 'error');
+		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).artifactStatus, 'missing');
+
+		const retried = await service.retryHighlighting(fixture.repository, proposal.id, 'hz/change.hz');
+		assert.equal(retried.highlighting[0]?.status, 'complete');
+		assert.equal(retried.highlighting[0]?.marks?.[0]?.category, 'action');
+		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).artifactStatus, 'missing');
+
+		await service.reject(fixture.repository, proposal.id);
+		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).artifactStatus, 'missing');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -483,13 +521,14 @@ test('approves an added specification after proposal highlighting creates its me
 			[{ kind: 'added', path: specificationPath }]
 		);
 
-		assert.equal((await loadGeneratedMetadata(fixture.repository, specificationPath)).artifactStatus, 'ready');
+		assert.equal((await loadGeneratedMetadata(fixture.repository, specificationPath)).artifactStatus, 'missing');
 		assert.equal(proposal.operations.some((operation) =>
 			operation.path === generatedArtifactPath(specificationPath) && operation.kind === 'create'
 		), true);
 		const approval = await service.approve(fixture.repository, proposal.id, 'apply');
 		assert.deepEqual(approval, { status: 'applied' });
 		assert.equal(await readFile(join(fixture.repository, 'src/color.ts'), 'utf8'), "export const color = 'blue';\n");
+		assert.equal((await loadGeneratedMetadata(fixture.repository, specificationPath)).highlighting.status, 'current');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -525,7 +564,7 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 		assert.equal(await readFile(join(fixture.repository, 'src/delete.ts'), 'utf8'), 'export const obsolete = true;\n');
 		assert.ok((await readFile(join(fixture.repository, '.git/index'))).equals(indexBeforeApproval));
 		assert.equal(await git(fixture.repository, 'status', '--porcelain=v1', '-z'), statusAfterHighlighting);
-		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).highlighting.status, 'current');
+		assert.equal((await loadGeneratedMetadata(fixture.repository, 'hz/change.hz')).artifactStatus, 'missing');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}
@@ -564,8 +603,7 @@ test('cleans sparse proposal state when reconciliation fails', async () => {
 		assert.deepEqual(await readdir(fixture.proposals), []);
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual';\n");
 		const liveMetadata = await loadGeneratedMetadata(fixture.repository, 'hz/change.hz');
-		assert.equal(liveMetadata.highlighting.status, 'current');
-		assert.equal(liveMetadata.highlighting.marks?.[0]?.category, 'action');
+		assert.equal(liveMetadata.artifactStatus, 'missing');
 	} finally {
 		await rm(fixture.root, { recursive: true, force: true });
 	}

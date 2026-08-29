@@ -4,6 +4,7 @@
 	import type {
 		FilePreview,
 		GeneratedMetadataState,
+		HighlightMark,
 		HuzzahProjectState,
 		InferenceModel,
 		InferenceUsage,
@@ -81,6 +82,7 @@
 	let initializingProject = $state(false);
 	let loadingReview = $state(false);
 	let reviewProposal = $state<ReviewProposal | null>(null);
+	let proposalHighlights = $state(new Map<string, HighlightMark[]>());
 	let highlightingProgress = $state(0);
 	let synchronizationProgress = $state(0);
 	let synchronizationFinishing = $state(false);
@@ -253,6 +255,29 @@
 		return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 	}
 
+	function showProposalHighlights(proposal: ReviewProposal): void {
+		proposalHighlights = new Map(
+			proposal.status === 'ready'
+				? proposal.highlighting.flatMap((result) => result.status === 'complete' && result.marks
+					? [[result.specificationPath, result.marks] as const]
+					: [])
+				: []
+		);
+	}
+
+	function clearProposalHighlights(): void {
+		proposalHighlights = new Map();
+	}
+
+	function highlightsFor(tab: OpenTab): HighlightMark[] {
+		const proposed = proposalHighlights.get(tab.path);
+		if (proposed === undefined) return tab.metadata?.highlighting.marks ?? [];
+		const content = tab.buffer ?? (tab.preview?.kind === 'text' ? tab.preview.content : '');
+		return proposed.every((mark) => mark.to <= content.length && content.slice(mark.from, mark.to) === mark.text)
+			? proposed
+			: [];
+	}
+
 	function stopSynchronizationProgress(invalidate = false): void {
 		if (synchronizationFrame !== undefined) cancelAnimationFrame(synchronizationFrame);
 		synchronizationFrame = undefined;
@@ -307,6 +332,7 @@
 
 	function applyRepositoryState(nextState: RepositoryState): void {
 		stopSynchronizationProgress(true);
+		clearProposalHighlights();
 		loadingReview = false;
 		specificationSelection = null;
 		focusedSpecificationPath = null;
@@ -375,6 +401,7 @@
 		if (!confirmDiscardChanges('and close this repository')) return;
 		try {
 			await window.desktop.closeRepository();
+			clearProposalHighlights();
 			stopSynchronizationProgress(true);
 			loadingReview = false;
 			repositoryState = { status: 'empty' };
@@ -508,7 +535,9 @@
 		const progressRun = startSynchronizationProgress();
 		try {
 			const proposal = await window.desktop.startSynchronization({ repositoryPath });
-			await Promise.all([finishSynchronizationProgress(progressRun), refreshOpenMetadata()]);
+			if (progressRun !== synchronizationRun || repository?.path !== repositoryPath) return;
+			showProposalHighlights(proposal);
+			await finishSynchronizationProgress(progressRun);
 			if (progressRun === synchronizationRun && repository?.path === repositoryPath) reviewProposal = proposal;
 		} catch (error) {
 			if (progressRun === synchronizationRun) {
@@ -525,11 +554,13 @@
 	async function rejectReview(): Promise<void> {
 		const proposal = reviewProposal;
 		if (!repository || !proposal || proposal.status === 'error') {
+			clearProposalHighlights();
 			reviewProposal = null;
 			return;
 		}
 		try {
 			await window.desktop.rejectSynchronization({ repositoryPath: repository.path, proposalId: proposal.id });
+			clearProposalHighlights();
 			reviewProposal = null;
 		} catch (error) {
 			projectActionError = errorMessage(error);
@@ -550,7 +581,11 @@
 				commitDescription
 			});
 			if (result.status === 'stale') reviewProposal = result;
-			else reviewProposal = null;
+			else {
+				await refreshOpenMetadata();
+				clearProposalHighlights();
+				reviewProposal = null;
+			}
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
@@ -561,15 +596,19 @@
 	async function retryProposalHighlighting(specificationPath: string): Promise<void> {
 		const proposal = reviewProposal;
 		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
+		const repositoryPath = repository.path;
+		const proposalId = proposal.id;
 		loadingReview = true;
 		projectActionError = '';
 		try {
-			reviewProposal = await window.desktop.retryProposalHighlighting({
-				repositoryPath: repository.path,
-				proposalId: proposal.id,
+			const nextProposal = await window.desktop.retryProposalHighlighting({
+				repositoryPath,
+				proposalId,
 				specificationPath
 			});
-			await refreshOpenMetadata();
+			if (repository?.path !== repositoryPath || reviewProposal?.status !== 'ready' || reviewProposal.id !== proposalId) return;
+			reviewProposal = nextProposal;
+			showProposalHighlights(nextProposal);
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
@@ -1157,7 +1196,7 @@
 											<CodeViewer
 												path={activeTab.path}
 												content={activeTab.buffer ?? activeTab.preview.content}
-												highlights={activeTab.metadata?.highlighting.marks ?? []}
+												highlights={highlightsFor(activeTab)}
 												sourceMapHighlights={editorIndex === 1 ? sourceMapHighlightsFor(activeTab) : []}
 												onChange={(content) => editFile(activeTab.path, content, editorIndex)}
 												onSelectionChange={editorIndex === 0 ? (range) => updateSpecificationSelection(activeTab.path, range) : undefined}

@@ -661,7 +661,7 @@ export class ReconciliationService {
 		await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
 		try {
 			const snapshot = await this.captureSnapshot(repositoryPath, head, specDirectory, changes, baselinePath, workspacePath);
-			const highlightingPromise = this.generateHighlighting(workspacePath, repositoryPath, changes);
+			const highlightingPromise = this.generateHighlighting(workspacePath, changes);
 			const [generated, highlighting] = await Promise.all([
 				this.runner.run(repositoryPath, snapshot),
 				highlightingPromise
@@ -715,7 +715,7 @@ export class ReconciliationService {
 				commitDescription: generated.commitDescription,
 				operations: [...sourceOperations, ...metadataOperations],
 				mappings: generated.mappings,
-				highlighting: highlighting.map(({ marks: _marks, ...result }) => result)
+				highlighting
 			};
 			await this.captureRelevantHashes(repositoryPath, snapshot, changes, proposal.operations);
 			this.pending.delete(root);
@@ -1109,14 +1109,8 @@ export class ReconciliationService {
 			await readFile(resolveInside(active.workspacePath, specificationPath))
 		);
 		const generated = await this.highlighter.generate(text);
-		await persistGeneratedHighlighting(repositoryPath, specificationPath, generated.marks);
 		await persistGeneratedHighlighting(active.workspacePath, specificationPath, generated.marks);
 		const artifactPath = generatedArtifactPath(specificationPath);
-		await this.copySnapshotFile(
-			resolveInside(repositoryPath, artifactPath),
-			resolveInside(active.baselinePath, artifactPath)
-		);
-		active.snapshot.fileHashes[artifactPath] = sha256(await readFile(resolveInside(repositoryPath, artifactPath)));
 		const retained = active.proposal.operations.filter((operation) => operation.path !== artifactPath);
 		const refreshed = await this.deriveMetadataOperations(
 			active.repositoryPath,
@@ -1133,6 +1127,7 @@ export class ReconciliationService {
 			usage: this.combinedUsage(active.proposal.usage, [{
 				specificationPath,
 				status: 'complete',
+				marks: generated.marks,
 				model: generated.model,
 				usage: generated.usage
 			}]),
@@ -1140,6 +1135,7 @@ export class ReconciliationService {
 			highlighting: active.proposal.highlighting.map((result) => result.specificationPath === specificationPath ? ({
 				specificationPath,
 				status: 'complete',
+				marks: generated.marks,
 				model: generated.model,
 				usage: generated.usage
 			}) : result)
@@ -1391,14 +1387,12 @@ export class ReconciliationService {
 
 	private async generateHighlighting(
 		workspacePath: string,
-		repositoryPath: string,
 		changes: SpecificationChange[]
 	): Promise<PreparedHighlighting[]> {
 		return Promise.all(this.currentSpecificationPaths(changes).map(async (specificationPath): Promise<PreparedHighlighting> => {
 			try {
 				const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(resolveInside(workspacePath, specificationPath)));
 				const generated = await this.highlighter.generate(text);
-				await persistGeneratedHighlighting(repositoryPath, specificationPath, generated.marks);
 				return { specificationPath, status: 'complete', model: generated.model, usage: generated.usage, marks: generated.marks };
 			} catch (error) {
 				return { specificationPath, status: 'error', message: error instanceof Error ? error.message : 'Highlighting failed.' };

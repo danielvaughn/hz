@@ -162,6 +162,7 @@ export type ProposedSourceMapping = {
 export type ProposalHighlighting = {
   specificationPath: string;
   status: "complete" | "error";
+  marks?: HighlightMark[];
   message?: string;
   model?: InferenceModel;
   usage?: InferenceUsage;
