@@ -734,7 +734,7 @@ export class ReconciliationService {
 				mappings: generated.mappings,
 				highlighting
 			};
-			await this.captureRelevantHashes(repositoryPath, snapshot, changes, proposal.operations);
+			await this.captureRelevantHashes(repositoryPath, snapshot, proposal);
 			this.pending.delete(root);
 			this.active.set(id, { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal });
 			return proposal;
@@ -1303,12 +1303,13 @@ export class ReconciliationService {
 	private async captureRelevantHashes(
 		repositoryPath: string,
 		snapshot: ReconciliationSnapshot,
-		changes: SpecificationChange[],
-		operations: ProposalFileOperation[]
+		proposal: ReconciliationProposal
 	): Promise<void> {
 		const paths = new Set([
-			...changes.flatMap((change) => change.kind === 'renamed' ? [change.oldPath, change.path] : [change.path]),
-			...operations.flatMap((operation) => operation.oldPath ? [operation.oldPath, operation.path] : [operation.path])
+			...snapshot.specifications.flatMap(({ change }) => change.kind === 'renamed' ? [change.oldPath, change.path] : [change.path]),
+			...proposal.operations.flatMap((operation) => operation.oldPath ? [operation.oldPath, operation.path] : [operation.path]),
+			...proposal.mappings.flatMap((mapping) => [mapping.specificationPath, mapping.sourcePath]),
+			...proposal.highlighting.map((result) => result.specificationPath)
 		]);
 		for (const path of paths) {
 			try {
@@ -1320,7 +1321,7 @@ export class ReconciliationService {
 				snapshot.fileHashes[path] = null;
 			}
 		}
-		for (const operation of operations) {
+		for (const operation of proposal.operations) {
 			if (operation.kind === 'create' && !operation.generatedMetadata) snapshot.fileHashes[operation.path] = null;
 			if (operation.kind === 'rename') snapshot.fileHashes[operation.path] = null;
 		}

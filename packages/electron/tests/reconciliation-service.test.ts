@@ -499,6 +499,26 @@ test('marks a proposal stale when an affected file drifts before approval', asyn
 	}
 });
 
+test('approves a metadata-only proposal when its mapped source is unchanged', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const generated = readyResult();
+		generated.operations = [];
+		generated.mappings[0]!.source = [{ from: { line: 1, column: 0 }, to: { line: 1, column: 30 } }];
+		const service = new ReconciliationService(new StubRunner(generated), fixture.proposals, 'git', highlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		const result = await service.approve(fixture.repository, proposal.id, 'apply');
+		assert.deepEqual(result, { status: 'applied' });
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
 test('approves an added specification after proposal highlighting creates its metadata', async () => {
 	const fixture = await repositoryFixture();
 	try {
