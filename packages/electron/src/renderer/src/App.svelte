@@ -16,7 +16,7 @@
 	import CodeViewer from './CodeViewer.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 	import { fileTypeIconUrl } from './file-icons';
-	import { sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
+	import { sourcePathsForSelection, sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
 
 	const SYNCHRONIZATION_LIMIT = 92;
 	const SYNCHRONIZATION_FRAME_INTERVAL = 80;
@@ -73,6 +73,7 @@
 	let navigatorWidths = $state([180, 180]);
 	let rightNavigatorVisible = $state(false);
 	let specificationSelection = $state<SpecificationSelection | null>(null);
+	let focusedSpecificationPath = $state<string | null>(null);
 	let editorSplit = $state(50);
 	let layoutDrag = $state<LayoutDrag | null>(null);
 	let projectState = $state<HuzzahProjectState | null>(null);
@@ -100,6 +101,7 @@
 	let metadataRequest = 0;
 	let synchronizationFrame: number | undefined;
 	let synchronizationRun = 0;
+	let sourceFollowRun = 0;
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
@@ -120,6 +122,12 @@
 
 	function activeTabFor(pane: EditorPaneState): OpenTab | null {
 		return pane.tabs.find((tab) => tab.path === pane.activePath) ?? null;
+	}
+
+	function displayedTabsFor(pane: EditorPaneState, paneIndex: number): OpenTab[] {
+		if (paneIndex !== 1 || focusedSpecificationPath === null) return pane.tabs;
+		const activeTab = activeTabFor(pane);
+		return activeTab ? [activeTab] : [];
 	}
 
 	function allOpenTabs(): OpenTab[] {
@@ -301,6 +309,8 @@
 		stopSynchronizationProgress(true);
 		loadingReview = false;
 		specificationSelection = null;
+		focusedSpecificationPath = null;
+		sourceFollowRun += 1;
 		repositoryState = nextState;
 		repositoryError = '';
 		if (nextState.status === 'ready') {
@@ -373,6 +383,8 @@
 			newFileOpen = false;
 			editorPanes = [createEditorPane(), createEditorPane()];
 			activePaneIndex = 0;
+			focusedSpecificationPath = null;
+			sourceFollowRun += 1;
 			repositoryError = '';
 		} catch (error) {
 			repositoryError = errorMessage(error);
@@ -589,6 +601,7 @@
 				const nextMetadata = tab.dirty ? staleMetadata(metadata) : preserveEditedHighlighting(metadata, tab.metadata);
 				return { ...tab, metadata: nextMetadata, metadataLoading: false };
 			});
+			if (paneIndex === 0 && focusedSpecificationPath === path) void followSpecificationSelection();
 		} catch {
 			pane.tabs = pane.tabs.map((tab) => tab.path === path && tab.metadataRequest === request ? { ...tab, metadataLoading: false } : tab);
 		}
@@ -654,6 +667,7 @@
 					mapping: { status: 'complete', model: result.model, usage: result.usage }
 				} : candidate);
 			}
+			if (focusedSpecificationPath === path) void followSpecificationSelection();
 		} catch (error) {
 			editorPanes[0].tabs = editorPanes[0].tabs.map((candidate) => candidate.path === path
 				? { ...candidate, mapping: { status: 'error', error: errorMessage(error) } }
@@ -817,6 +831,32 @@
 		}
 	}
 
+	async function ensureSourceTab(path: string): Promise<void> {
+		if (!paneAcceptsPath(1, path)) return;
+		const pane = editorPanes[1];
+		if (pane.tabs.some((tab) => tab.path === path)) return;
+		pane.tabs = [...pane.tabs, {
+			path,
+			name: path.split('/').at(-1) ?? path,
+			state: 'loading'
+		}];
+		try {
+			const preview = await window.desktop.readFile(path);
+			pane.tabs = pane.tabs.map((tab) => tab.path === path ? {
+				...tab,
+				state: 'ready',
+				preview,
+				buffer: preview.kind === 'text' ? preview.content : undefined
+			} : tab);
+		} catch (error) {
+			pane.tabs = pane.tabs.map((tab) => tab.path === path ? {
+				...tab,
+				state: 'error',
+				error: errorMessage(error)
+			} : tab);
+		}
+	}
+
 	function editFile(path: string, content: string, paneIndex: number): void {
 		activePaneIndex = paneIndex;
 		const pane = editorPanes[paneIndex];
@@ -835,6 +875,36 @@
 
 	function updateSpecificationSelection(path: string, range: SourceRange | null): void {
 		specificationSelection = range ? { path, range } : null;
+		void followSpecificationSelection();
+	}
+
+	function updateSpecificationFocus(path: string, focused: boolean): void {
+		if (focused) {
+			focusedSpecificationPath = path;
+			void followSpecificationSelection();
+		} else if (focusedSpecificationPath === path) {
+			focusedSpecificationPath = null;
+			sourceFollowRun += 1;
+		}
+	}
+
+	async function followSpecificationSelection(): Promise<void> {
+		const run = ++sourceFollowRun;
+		const selection = specificationSelection;
+		if (!selection || focusedSpecificationPath !== selection.path || editorPanes[0].activePath !== selection.path) return;
+		const specificationTab = editorPanes[0].tabs.find((tab) => tab.path === selection.path);
+		const sourcePath = sourcePathsForSelection(specificationTab?.metadata, selection)[0];
+		if (!sourcePath) return;
+		const loading = ensureSourceTab(sourcePath);
+		if (run === sourceFollowRun && editorPanes[1].tabs.some((tab) => tab.path === sourcePath)) {
+			editorPanes[1].activePath = sourcePath;
+		}
+		await loading;
+		if (run !== sourceFollowRun || focusedSpecificationPath !== selection.path ||
+			editorPanes[0].activePath !== selection.path) return;
+		if (editorPanes[1].tabs.some((tab) => tab.path === sourcePath)) {
+			editorPanes[1].activePath = sourcePath;
+		}
 	}
 
 	function sourceMapHighlightsFor(tab: OpenTab): SourceRange[] {
@@ -1055,8 +1125,8 @@
 						{/if}
 
 						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
-							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
-								{#each pane.tabs as tab (tab.path)}
+							{#if displayedTabsFor(pane, editorIndex).length > 0}<div class="tabs" role="tablist" aria-label="Open files">
+								{#each displayedTabsFor(pane, editorIndex) as tab (tab.path)}
 									{@const fileIconUrl = fileTypeIconUrl(tab.path)}
 									<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
 										<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}>
@@ -1091,6 +1161,7 @@
 												sourceMapHighlights={editorIndex === 1 ? sourceMapHighlightsFor(activeTab) : []}
 												onChange={(content) => editFile(activeTab.path, content, editorIndex)}
 												onSelectionChange={editorIndex === 0 ? (range) => updateSpecificationSelection(activeTab.path, range) : undefined}
+												onFocusChange={editorIndex === 0 ? (focused) => updateSpecificationFocus(activeTab.path, focused) : undefined}
 											/>
 										</div>
 									{:else if activeTab.preview?.kind === 'unsupported'}

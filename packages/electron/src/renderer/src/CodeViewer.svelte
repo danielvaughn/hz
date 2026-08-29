@@ -9,21 +9,24 @@
 	import { onMount } from 'svelte';
 	import type { HighlightCategory, HighlightMark, SourcePosition, SourceRange } from '../../shared/desktop';
 
-	let { content, path, highlights = [], sourceMapHighlights = [], onChange, onSelectionChange }: {
+	let { content, path, highlights = [], sourceMapHighlights = [], onChange, onSelectionChange, onFocusChange }: {
 		content: string;
 		path: string;
 		highlights?: HighlightMark[];
 		sourceMapHighlights?: SourceRange[];
 		onChange?: (content: string) => void;
 		onSelectionChange?: (selection: SourceRange | null) => void;
+		onFocusChange?: (focused: boolean) => void;
 	} = $props();
 	let host: HTMLDivElement;
 	let view: EditorView | null = null;
+	let focused = false;
 	let renderedPath = '';
 	const language = new Compartment();
 	let languageRequest = 0;
 	const setHighlights = StateEffect.define<HighlightMark[]>();
 	const setSourceMapHighlights = StateEffect.define<SourceRange[]>();
+	const revealSourceMapMeasureKey = {};
 	const sourceHighlightStyle = HighlightStyle.define([
 		{ tag: tags.keyword, color: 'var(--syntax-keyword)' },
 		{ tag: [tags.function(tags.variableName), tags.labelName], color: 'var(--syntax-function)' },
@@ -83,6 +86,31 @@
 			if (to > from) decorations.push(Decoration.mark({ class: 'cm-source-map-range' }).range(from, to));
 		}
 		return Decoration.set(decorations, true);
+	}
+
+	function updateSourceMapHighlights(ranges: SourceRange[]): void {
+		if (!view) return;
+		view.dispatch({ effects: setSourceMapHighlights.of(ranges) });
+		const firstRange = ranges[0];
+		view.requestMeasure({
+			key: revealSourceMapMeasureKey,
+			read(measuredView): number | null {
+				if (!firstRange || measuredView !== view) return null;
+				const from = positionToOffset(measuredView.state.doc, firstRange.from);
+				const to = positionToOffset(measuredView.state.doc, firstRange.to);
+				if (from === null || to === null) return null;
+				const fromCoordinates = measuredView.coordsAtPos(from);
+				const toCoordinates = measuredView.coordsAtPos(to);
+				const viewport = measuredView.scrollDOM.getBoundingClientRect();
+				return !fromCoordinates || !toCoordinates || fromCoordinates.top < viewport.top ||
+					toCoordinates.bottom > viewport.bottom ? from : null;
+			},
+			write(offset, measuredView): void {
+				if (offset !== null && measuredView === view) {
+					measuredView.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
+				}
+			}
+		});
 	}
 
 	const sourceMapField = StateField.define<DecorationSet>({
@@ -171,14 +199,22 @@
 			parent: host,
 			state: EditorState.create({
 				doc: content,
-				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), syntaxHighlighting(sourceHighlightStyle), highlightField, sourceMapField, theme, EditorView.updateListener.of((update) => {
+				extensions: [basicSetup, keymap.of([indentWithTab]), language.of([]), syntaxHighlighting(sourceHighlightStyle), highlightField, sourceMapField, theme, EditorView.domEventHandlers({
+					focus: () => { focused = true; onFocusChange?.(true); },
+					blur: () => { focused = false; onFocusChange?.(false); }
+				}), EditorView.updateListener.of((update) => {
 					if (update.docChanged) onChange?.(update.state.doc.toString());
 					if (update.selectionSet || update.docChanged) onSelectionChange?.(selectedSourceRange(update.state));
 				})]
 			})
 		});
 		onSelectionChange?.(selectedSourceRange(view.state));
-		return () => { view?.destroy(); view = null; };
+		return () => {
+			if (focused) onFocusChange?.(false);
+			focused = false;
+			view?.destroy();
+			view = null;
+		};
 	});
 
 	$effect(() => {
@@ -202,7 +238,7 @@
 	});
 
 	$effect(() => {
-		if (view) view.dispatch({ effects: setSourceMapHighlights.of(sourceMapHighlights) });
+		updateSourceMapHighlights(sourceMapHighlights);
 	});
 
 </script>
