@@ -66,7 +66,7 @@
 			'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.72', overflow: 'auto' },
 			'.cm-content': { padding: '22px 0 64px' },
 			'.cm-line': { padding: '0 28px 0 14px' },
-			'.cm-gutters': { backgroundColor: '#121311', borderRight: '1px solid var(--line)', color: '#555850' },
+			'.cm-gutters': { backgroundColor: '#121311', borderRight: 'none', color: '#555850' },
 			'.cm-lineNumbers .cm-gutterElement': { minWidth: '44px', padding: '0 10px 0 12px' },
 			'.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'rgba(217, 164, 80, 0.035)' },
 			'&.cm-focused': { outline: 'none' },
