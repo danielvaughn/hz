@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Check } from '@lucide/svelte';
+	import { Check, X } from '@lucide/svelte';
 	import type { AgentTask, ReasoningLevel, SettingsModel, SettingsState } from '../../shared/desktop';
 	import ReasoningControl from './ReasoningControl.svelte';
 	import SettingsLabel from './SettingsLabel.svelte';
@@ -64,7 +64,9 @@
 <main class="settings-page" aria-labelledby="settings-title">
 	<header class="settings-titlebar">
 		<h1 id="settings-title">Settings</h1>
-		<button type="button" onclick={onDone}>DONE</button>
+		<button type="button" aria-label="Close settings" onclick={onDone}>
+			<X size={14} strokeWidth={1.75} aria-hidden="true" />
+		</button>
 	</header>
 
 	<div class="settings-scroll">
@@ -168,13 +170,17 @@
 		letter-spacing: -0.01em;
 	}
 	.settings-titlebar button {
-		padding: 7px 10px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 26px;
+		padding: 0;
 		border: 1px solid var(--line);
-		border-radius: 3px;
+		border-radius: 50%;
 		background: var(--panel-raised);
 		color: var(--text-secondary);
-		font: 500 8px/1 var(--font-mono);
-		letter-spacing: 0.1em;
+		cursor: pointer;
 	}
 	.settings-titlebar button:hover {
 		border-color: #3a3b35;
@@ -335,6 +341,7 @@
 		transform: translateX(14px);
 		background: var(--accent);
 	}
+	.settings-titlebar button:focus-visible,
 	select:focus-visible,
 	input:focus-visible {
 		outline: 1px solid var(--accent);
