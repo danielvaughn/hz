@@ -20,13 +20,21 @@ import type {
 	RenameFileRequest,
 	RejectSynchronizationRequest,
 	RetryProposalHighlightingRequest,
-	StartSynchronizationRequest
+	StartSynchronizationRequest,
+	UpdateProjectSettingsRequest
 } from '../shared/desktop';
+import { HighlightingService } from './highlighting-service';
 import { ProjectService } from './project-service';
+import {
+	AgentMappingRunner,
+	AgentReconciliationRunner,
+	ReconciliationService
+} from './reconciliation-service';
 import { RepositoryService } from './repository-service';
+import { SettingsService } from './settings-service';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
-const SETTINGS_FILE = 'desktop-settings.json';
+const LEGACY_SETTINGS_FILE = 'desktop-settings.json';
 
 app.setName('Huzzah');
 
@@ -125,9 +133,27 @@ function emitProjectStateChange(state: HuzzahProjectState): void {
 	broadcast('project:change', state);
 }
 
-const projectService = new ProjectService(emitProjectStateChange);
+const settingsService = new SettingsService(
+	() => join(app.getPath('userData'), 'config'),
+	() => join(app.getPath('userData'), LEGACY_SETTINGS_FILE)
+);
+const highlightingService = new HighlightingService(settingsService.getAgentSessionSettings);
+const reconciliationService = new ReconciliationService(
+	new AgentReconciliationRunner(settingsService.getAgentSessionSettings),
+	undefined,
+	undefined,
+	highlightingService,
+	undefined,
+	new AgentMappingRunner(settingsService.getAgentSessionSettings)
+);
+const projectService = new ProjectService(
+	emitProjectStateChange,
+	undefined,
+	highlightingService,
+	reconciliationService
+);
 const repositoryService = new RepositoryService(
-	() => join(app.getPath('userData'), SETTINGS_FILE),
+	settingsService,
 	emitRepositoryChange,
 	(delayMs) => projectService.scheduleRefresh(delayMs)
 );
@@ -208,7 +234,22 @@ function isRetryProposalHighlightingRequest(value: unknown): value is RetryPropo
 		typeof request.specificationPath === 'string';
 }
 
+function isUpdateProjectSettingsRequest(value: unknown): value is UpdateProjectSettingsRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<UpdateProjectSettingsRequest>;
+	return typeof request.repositoryPath === 'string' && !!request.settings &&
+		typeof request.settings === 'object';
+}
+
 function registerDesktopIpc(): void {
+	ipcMain.handle('settings:get', () => settingsService.getState(repositoryService.root));
+	ipcMain.handle('settings:update-project', (_event, request: unknown) => {
+		if (!isUpdateProjectSettingsRequest(request)) throw new Error('Invalid settings update.');
+		if (!repositoryService.root || request.repositoryPath !== repositoryService.root) {
+			throw new Error('The repository changed before settings could be saved.');
+		}
+		return settingsService.updateProject(request);
+	});
 	ipcMain.handle('repository:get-state', async () => {
 		const state = await repositoryService.getState();
 		if (state.status === 'ready') projectService.open(state.repository.path);

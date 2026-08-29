@@ -338,6 +338,48 @@ export type RetryProposalHighlightingRequest = {
   specificationPath: string;
 };
 
+export const AGENT_TASKS = ["reconciliation", "mapping", "highlighting"] as const;
+export type AgentTask = (typeof AGENT_TASKS)[number];
+export type ReasoningLevel = "low" | "medium" | "high";
+
+export type TaskAgentSettings = {
+  provider: string;
+  model: string;
+  reasoning: ReasoningLevel;
+};
+
+export type ProjectSettings = {
+  version: 1;
+  repositoryPath: string;
+  tasks: Record<AgentTask, TaskAgentSettings>;
+  retryEnabled: boolean;
+  compactionEnabled: boolean;
+};
+
+export type ProviderConnection = {
+  provider: string;
+  name: string;
+  environmentVariable: string;
+};
+
+export type SettingsModel = {
+  provider: string;
+  id: string;
+  name: string;
+};
+
+export type SettingsState = {
+  repositoryPath: string | null;
+  connections: ProviderConnection[];
+  models: SettingsModel[];
+  project: ProjectSettings | null;
+};
+
+export type UpdateProjectSettingsRequest = {
+  repositoryPath: string;
+  settings: Omit<ProjectSettings, "version" | "repositoryPath">;
+};
+
 export type DesktopApi = Readonly<{
   platform: string;
   getRepositoryState: () => Promise<RepositoryState>;
@@ -346,6 +388,10 @@ export type DesktopApi = Readonly<{
   closeRepository: () => Promise<void>;
   onCloseRepositoryRequest: (listener: () => void) => () => void;
   onOpenSettingsRequest: (listener: () => void) => () => void;
+  getSettings: () => Promise<SettingsState>;
+  updateProjectSettings: (
+    request: UpdateProjectSettingsRequest,
+  ) => Promise<SettingsState>;
   readFile: (path: string) => Promise<FilePreview>;
   createFile: (
     request: CreateFileRequest,

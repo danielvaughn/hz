@@ -10,7 +10,10 @@ async function withRepository(
 	run: (root: string, service: RepositoryService) => Promise<void>
 ): Promise<void> {
 	const root = await mkdtemp(join(tmpdir(), 'huzzah-file-actions-'));
-	const service = new RepositoryService(() => join(root, 'settings.json'));
+	const service = new RepositoryService({
+		getRecentRepository: async () => undefined,
+		setRecentRepository: async () => undefined
+	});
 	try {
 		await mkdir(join(root, 'hz'));
 		await writeFile(join(root, 'hz', 'original.hz'), 'Describe behavior\n', 'utf8');

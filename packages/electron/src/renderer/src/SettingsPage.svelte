@@ -1,9 +1,64 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { Check } from '@lucide/svelte';
+	import type { AgentTask, ReasoningLevel, SettingsModel, SettingsState } from '../../shared/desktop';
 	import ReasoningControl from './ReasoningControl.svelte';
 	import SettingsLabel from './SettingsLabel.svelte';
 
 	let { onDone }: { onDone: () => void } = $props();
+	let settingsState = $state<SettingsState | null>(null);
+	let error = $state('');
+	let saveQueue = Promise.resolve();
+
+	const taskSections: Array<{ task: AgentTask; title: string; description: string }> = [
+		{ task: 'reconciliation', title: 'Reconciliation', description: 'Proposes code changes when specifications change.' },
+		{ task: 'mapping', title: 'Source mapping', description: 'Links specification text to the source code it describes.' },
+		{ task: 'highlighting', title: 'Highlighting', description: 'Color-codes the meaningful parts of a specification.' }
+	];
+
+	function modelValue(model: SettingsModel): string {
+		return JSON.stringify([model.provider, model.id]);
+	}
+
+	function providerName(provider: string): string {
+		return settingsState?.connections.find((connection) => connection.provider === provider)?.name ?? provider;
+	}
+
+	function save(): void {
+		if (!settingsState?.project) return;
+		const request = {
+			repositoryPath: settingsState.project.repositoryPath,
+			settings: {
+				tasks: structuredClone(settingsState.project.tasks),
+				retryEnabled: settingsState.project.retryEnabled,
+				compactionEnabled: settingsState.project.compactionEnabled
+			}
+		};
+		error = '';
+		saveQueue = saveQueue.then(async () => {
+			await window.desktop.updateProjectSettings(request);
+		}).catch((reason) => { error = reason instanceof Error ? reason.message : 'Settings could not be saved.'; });
+	}
+
+	function selectModel(task: AgentTask, value: string): void {
+		if (!settingsState?.project) return;
+		const [provider, model] = JSON.parse(value) as [string, string];
+		settingsState.project.tasks[task].provider = provider;
+		settingsState.project.tasks[task].model = model;
+		save();
+	}
+
+	function selectReasoning(task: AgentTask, value: ReasoningLevel): void {
+		if (!settingsState?.project) return;
+		settingsState.project.tasks[task].reasoning = value;
+		save();
+	}
+
+	onMount(() => {
+		void window.desktop.getSettings().then((settings) => { settingsState = settings; }).catch((reason) => {
+			error = reason instanceof Error ? reason.message : 'Settings could not be loaded.';
+		});
+	});
 </script>
 
 <main class="settings-page" aria-labelledby="settings-title">
@@ -20,83 +75,52 @@
 					<p>Providers available to Huzzah through environment variables.</p>
 				</header>
 
-				<div class="settings-group connection-list">
-					<div class="connection-row">
-						<strong>Anthropic</strong>
-						<span class="connection-key"><code>ANTHROPIC_API_KEY</code><span class="connection-check" role="img" aria-label="Connected"><Check size={13} strokeWidth={2} aria-hidden="true" /></span></span>
+				{#if settingsState?.connections.length}
+					<div class="settings-group connection-list">
+						{#each settingsState.connections as connection (connection.provider)}
+							<div class="connection-row">
+								<strong>{connection.name}</strong>
+								<span class="connection-key"><code>{connection.environmentVariable}</code><span class="connection-check" role="img" aria-label="Connected"><Check size={13} strokeWidth={2} aria-hidden="true" /></span></span>
+							</div>
+						{/each}
 					</div>
-					<div class="connection-row">
-						<strong>OpenAI</strong>
-						<span class="connection-key"><code>OPENAI_API_KEY</code><span class="connection-check" role="img" aria-label="Connected"><Check size={13} strokeWidth={2} aria-hidden="true" /></span></span>
-					</div>
-				</div>
+				{:else if settingsState}
+					<p class="settings-empty">No providers are connected.</p>
+				{/if}
 			</section>
 
-			<section class="settings-section" aria-labelledby="reconciliation-title">
-				<header>
-					<h2 id="reconciliation-title">Reconciliation</h2>
-					<p>Proposes code changes when specifications change.</p>
-				</header>
+			{#each taskSections as section (section.task)}
+				<section class="settings-section" aria-labelledby={`${section.task}-title`}>
+					<header>
+						<h2 id={`${section.task}-title`}>{section.title}</h2>
+						<p>{section.description}</p>
+					</header>
 
-				<div class="settings-group">
-					<div class="settings-row">
-						<SettingsLabel title="Model" description="The model used for this task." />
-						<select id="reconciliation-model" aria-label="Reconciliation model">
-							<option>Anthropic / Claude Sonnet 4.5</option>
-							<option>OpenAI / GPT-5</option>
-							<option>Anthropic / Claude Haiku 4.5</option>
-						</select>
+					<div class="settings-group">
+						<div class="settings-row">
+							<SettingsLabel title="Model" description="The model used for this task." />
+							<select
+								id={`${section.task}-model`}
+								aria-label={`${section.title} model`}
+								disabled={!settingsState?.project || settingsState.models.length === 0}
+								value={settingsState?.project ? modelValue({ provider: settingsState.project.tasks[section.task].provider, id: settingsState.project.tasks[section.task].model, name: '' }) : ''}
+								onchange={(event) => selectModel(section.task, event.currentTarget.value)}
+							>
+								{#if !settingsState?.models.length}<option value="">No connected models</option>{/if}
+								{#each settingsState?.models ?? [] as model (`${model.provider}:${model.id}`)}
+									<option value={modelValue(model)}>{providerName(model.provider)} / {model.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="settings-row">
+							<SettingsLabel title="Reasoning" description="How much time the model spends reasoning." />
+							{#if settingsState?.project}
+								<ReasoningControl value={settingsState.project.tasks[section.task].reasoning} onChange={(value) => selectReasoning(section.task, value)} />
+							{/if}
+						</div>
 					</div>
-					<div class="settings-row">
-						<SettingsLabel title="Reasoning" description="How much time the model spends reasoning." />
-						<ReasoningControl initial="high" />
-					</div>
-				</div>
-			</section>
-
-			<section class="settings-section" aria-labelledby="mapping-title">
-				<header>
-					<h2 id="mapping-title">Source mapping</h2>
-					<p>Links specification text to the source code it describes.</p>
-				</header>
-
-				<div class="settings-group">
-					<div class="settings-row">
-						<SettingsLabel title="Model" description="The model used for this task." />
-						<select id="mapping-model" aria-label="Source mapping model">
-							<option>OpenAI / GPT-5</option>
-							<option>Anthropic / Claude Sonnet 4.5</option>
-							<option>Anthropic / Claude Haiku 4.5</option>
-						</select>
-					</div>
-					<div class="settings-row">
-						<SettingsLabel title="Reasoning" description="How much time the model spends reasoning." />
-						<ReasoningControl initial="medium" />
-					</div>
-				</div>
-			</section>
-
-			<section class="settings-section" aria-labelledby="highlighting-title">
-				<header>
-					<h2 id="highlighting-title">Highlighting</h2>
-					<p>Color-codes the meaningful parts of a specification.</p>
-				</header>
-
-				<div class="settings-group">
-					<div class="settings-row">
-						<SettingsLabel title="Model" description="The model used for this task." />
-						<select id="highlighting-model" aria-label="Highlighting model">
-							<option>Anthropic / Claude Haiku 4.5</option>
-							<option>OpenAI / GPT-5</option>
-							<option>Anthropic / Claude Sonnet 4.5</option>
-						</select>
-					</div>
-					<div class="settings-row">
-						<SettingsLabel title="Reasoning" description="How much time the model spends reasoning." />
-						<ReasoningControl initial="low" />
-					</div>
-				</div>
-			</section>
+				</section>
+			{/each}
 
 			<section class="settings-section" aria-labelledby="behavior-title">
 				<header>
@@ -107,14 +131,16 @@
 				<div class="settings-group">
 					<div class="settings-row toggle-row">
 						<SettingsLabel title="Automatic retries" description="Retry temporary provider and network errors." />
-						<input class="toggle" type="checkbox" checked aria-label="Automatic retries" />
+						<input class="toggle" type="checkbox" checked={settingsState?.project?.retryEnabled ?? false} disabled={!settingsState?.project} onchange={(event) => { if (settingsState?.project) { settingsState.project.retryEnabled = event.currentTarget.checked; save(); } }} aria-label="Automatic retries" />
 					</div>
 					<div class="settings-row toggle-row">
 						<SettingsLabel title="Automatic compaction" description="Summarize older context when a conversation grows too large." />
-						<input class="toggle" type="checkbox" checked aria-label="Automatic compaction" />
+						<input class="toggle" type="checkbox" checked={settingsState?.project?.compactionEnabled ?? false} disabled={!settingsState?.project} onchange={(event) => { if (settingsState?.project) { settingsState.project.compactionEnabled = event.currentTarget.checked; save(); } }} aria-label="Automatic compaction" />
 					</div>
 				</div>
 			</section>
+			{#if settingsState && !settingsState.project}<p class="settings-error">Open a repository to configure task settings.</p>{/if}
+			{#if error}<p class="settings-error" role="alert">{error}</p>{/if}
 		</div>
 	</div>
 </main>
@@ -195,6 +221,16 @@
 		border-radius: 4px;
 		background: var(--panel);
 	}
+	.settings-empty,
+	.settings-error {
+		margin: 3px 0 0;
+		color: var(--text-secondary);
+		font: 400 12px/1.5 var(--font-display);
+	}
+	.settings-error {
+		grid-column: 2;
+		color: #c58b80;
+	}
 	.settings-row {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(160px, 210px);
@@ -226,6 +262,11 @@
 		color: var(--text-secondary);
 		cursor: pointer;
 		font: 500 10px/1 var(--font-mono);
+	}
+	.settings-row select:disabled,
+	.toggle:disabled {
+		cursor: default;
+		opacity: 0.5;
 	}
 	.connection-row {
 		display: flex;
@@ -302,6 +343,7 @@
 	@media (max-width: 720px) {
 		.settings-scroll { padding-inline: 22px; }
 		.settings-section { grid-template-columns: 1fr; gap: 14px; }
+		.settings-error { grid-column: 1; }
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.settings-page * { transition-duration: 0.01ms !important; }

@@ -60,7 +60,10 @@ const TEXT_EXTENSIONS = new Set([
 	'.zsh'
 ]);
 
-type DesktopSettings = { recentRepository?: string };
+export type RecentRepositoryStore = {
+	getRecentRepository(): Promise<string | undefined>;
+	setRecentRepository(path: string): Promise<void>;
+};
 
 export class RepositoryService {
 	private rootPath: string | null = null;
@@ -69,16 +72,16 @@ export class RepositoryService {
 	private watcherGeneration = 0;
 	private readonly pendingWatcherPaths = new Set<string>();
 	private readonly internalWrites = new Map<string, number>();
-	private readonly settingsPath: () => string;
+	private readonly recentRepositories: RecentRepositoryStore;
 	private readonly onChange: (change: RepositoryChange) => void;
 	private readonly onFilesystemSettled: (delayMs?: number) => void;
 
 	constructor(
-		settingsPath: () => string,
+		recentRepositories: RecentRepositoryStore,
 		onChange: (change: RepositoryChange) => void = () => {},
 		onFilesystemSettled: (delayMs?: number) => void = () => {}
 	) {
-		this.settingsPath = settingsPath;
+		this.recentRepositories = recentRepositories;
 		this.onChange = onChange;
 		this.onFilesystemSettled = onFilesystemSettled;
 	}
@@ -88,7 +91,7 @@ export class RepositoryService {
 	}
 
 	async getState(): Promise<RepositoryState> {
-		const { recentRepository } = await this.readSettings();
+		const recentRepository = await this.recentRepositories.getRecentRepository();
 		if (!recentRepository) return { status: 'empty' };
 		try {
 			return { status: 'ready', repository: await this.open(recentRepository) };
@@ -118,11 +121,7 @@ export class RepositoryService {
 	}
 
 	async saveRecent(path: string): Promise<void> {
-		const target = this.settingsPath();
-		const temporary = `${target}.tmp`;
-		await mkdir(dirname(target), { recursive: true });
-		await writeFile(temporary, `${JSON.stringify({ recentRepository: path }, null, 2)}\n`, 'utf8');
-		await rename(temporary, target);
+		await this.recentRepositories.setRecentRepository(path);
 	}
 
 	readFile(path: string): Promise<FilePreview> {
@@ -289,14 +288,6 @@ export class RepositoryService {
 		if (preview.kind !== 'text') throw new Error('The saved file could not be read back as text.');
 		this.onFilesystemSettled();
 		return { status: 'saved', preview };
-	}
-
-	private async readSettings(): Promise<DesktopSettings> {
-		try {
-			return JSON.parse(await readFile(this.settingsPath(), 'utf8')) as DesktopSettings;
-		} catch {
-			return {};
-		}
 	}
 
 	private assertCurrentRepository(repositoryPath: string, action: string): string {

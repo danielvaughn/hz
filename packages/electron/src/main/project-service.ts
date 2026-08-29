@@ -219,7 +219,7 @@ export class ProjectService {
       resolve(repositoryPath, specificationPath),
       "utf8",
     );
-    const generated = await this.highlighting.generate(specification);
+    const generated = await this.highlighting.generate(specification, repositoryPath);
     const metadata = await persistGeneratedHighlighting(
       repositoryPath,
       specificationPath,

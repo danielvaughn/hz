@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { RadioGroup, Tooltip } from 'bits-ui';
+	import type { ReasoningLevel } from '../../shared/desktop';
 
-	let { initial }: { initial: 'low' | 'medium' | 'high' } = $props();
-	let value = $state<'low' | 'medium' | 'high'>('medium');
-	$effect.pre(() => { value = initial; });
+	let { value, onChange }: { value: ReasoningLevel; onChange: (value: ReasoningLevel) => void } = $props();
 </script>
 
 <Tooltip.Provider delayDuration={500}>
-	<RadioGroup.Root class="reasoning-control" orientation="horizontal" bind:value aria-label="Reasoning effort">
+	<RadioGroup.Root class="reasoning-control" orientation="horizontal" {value} onValueChange={(next) => onChange(next as ReasoningLevel)} aria-label="Reasoning effort">
 		<Tooltip.Root>
 			<Tooltip.Trigger>
 				{#snippet child({ props })}

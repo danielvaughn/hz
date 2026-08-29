@@ -49,6 +49,7 @@ import {
 	validateGeneratedMappings
 } from './generated-metadata.ts';
 import { HighlightingService, type GeneratedHighlighting } from './highlighting-service.ts';
+import type { AgentSessionSettings } from './settings-service.ts';
 
 const execFileAsync = promisify(execFile);
 const CONFIG_PATH = '.huzzah/config.json';
@@ -110,7 +111,7 @@ export interface MappingRunner {
 }
 
 export interface ProposalHighlighter {
-	generate(text: string): Promise<GeneratedHighlighting>;
+	generate(text: string, repositoryPath?: string): Promise<GeneratedHighlighting>;
 }
 
 type ActiveProposal = {
@@ -442,14 +443,22 @@ ${JSON.stringify({
 }
 
 export class AgentReconciliationRunner implements ReconciliationRunner {
+	private readonly sessionSettings: AgentSessionSettings;
+
+	constructor(
+		sessionSettings: AgentSessionSettings = async () => ({ thinkingLevel: 'low' })
+	) {
+		this.sessionSettings = sessionSettings;
+	}
+
 	async run(repositoryPath: string, snapshot: ReconciliationSnapshot): Promise<ReconciliationRunResult> {
 		let session: AgentSession | undefined;
 		try {
 			({ session } = await createAgentSession({
+				...await this.sessionSettings('reconciliation', repositoryPath),
 				cwd: repositoryPath,
 				tools: ['read', 'grep', 'find', 'ls'],
-				sessionManager: SessionManager.inMemory(repositoryPath),
-				thinkingLevel: 'low'
+				sessionManager: SessionManager.inMemory(repositoryPath)
 			}));
 			await promptWithTimeout(session, buildReconciliationPrompt(snapshot));
 			let output = session.getLastAssistantText();
@@ -484,14 +493,22 @@ export class AgentReconciliationRunner implements ReconciliationRunner {
 }
 
 export class AgentMappingRunner implements MappingRunner {
+	private readonly sessionSettings: AgentSessionSettings;
+
+	constructor(
+		sessionSettings: AgentSessionSettings = async () => ({ thinkingLevel: 'low' })
+	) {
+		this.sessionSettings = sessionSettings;
+	}
+
 	async run(repositoryPath: string, specificationPath: string, specification: string): Promise<MappingRunResult> {
 		let session: AgentSession | undefined;
 		try {
 			({ session } = await createAgentSession({
+				...await this.sessionSettings('mapping', repositoryPath),
 				cwd: repositoryPath,
 				tools: ['read', 'grep', 'find', 'ls'],
-				sessionManager: SessionManager.inMemory(repositoryPath),
-				thinkingLevel: 'low'
+				sessionManager: SessionManager.inMemory(repositoryPath)
 			}));
 			await promptWithTimeout(session, buildMappingRegenerationPrompt(specificationPath, specification));
 			const output = session.getLastAssistantText();
@@ -661,7 +678,7 @@ export class ReconciliationService {
 		await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
 		try {
 			const snapshot = await this.captureSnapshot(repositoryPath, head, specDirectory, changes, baselinePath, workspacePath);
-			const highlightingPromise = this.generateHighlighting(workspacePath, changes);
+			const highlightingPromise = this.generateHighlighting(repositoryPath, workspacePath, changes);
 			const [generated, highlighting] = await Promise.all([
 				this.runner.run(repositoryPath, snapshot),
 				highlightingPromise
@@ -1108,7 +1125,7 @@ export class ReconciliationService {
 		const text = new TextDecoder('utf-8', { fatal: true }).decode(
 			await readFile(resolveInside(active.workspacePath, specificationPath))
 		);
-		const generated = await this.highlighter.generate(text);
+		const generated = await this.highlighter.generate(text, active.repositoryPath);
 		await persistGeneratedHighlighting(active.workspacePath, specificationPath, generated.marks);
 		const artifactPath = generatedArtifactPath(specificationPath);
 		const retained = active.proposal.operations.filter((operation) => operation.path !== artifactPath);
@@ -1386,13 +1403,14 @@ export class ReconciliationService {
 	}
 
 	private async generateHighlighting(
+		repositoryPath: string,
 		workspacePath: string,
 		changes: SpecificationChange[]
 	): Promise<PreparedHighlighting[]> {
 		return Promise.all(this.currentSpecificationPaths(changes).map(async (specificationPath): Promise<PreparedHighlighting> => {
 			try {
 				const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(resolveInside(workspacePath, specificationPath)));
-				const generated = await this.highlighter.generate(text);
+				const generated = await this.highlighter.generate(text, repositoryPath);
 				return { specificationPath, status: 'complete', model: generated.model, usage: generated.usage, marks: generated.marks };
 			} catch (error) {
 				return { specificationPath, status: 'error', message: error instanceof Error ? error.message : 'Highlighting failed.' };

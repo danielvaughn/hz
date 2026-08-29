@@ -11,6 +11,7 @@ import {
 	type InferenceModel,
 	type InferenceUsage
 } from '../shared/desktop.ts';
+import type { AgentSessionSettings } from './settings-service.ts';
 
 const MAX_TEXT_LENGTH = 250_000;
 const MAX_RESPONSE_LENGTH = 2_000_000;
@@ -125,16 +126,24 @@ async function promptWithTimeout(session: AgentSession, prompt: string): Promise
 }
 
 export class HighlightingService {
-	async generate(text: string): Promise<GeneratedHighlighting> {
+	private readonly sessionSettings: AgentSessionSettings;
+
+	constructor(
+		sessionSettings: AgentSessionSettings = async () => ({ thinkingLevel: 'low' })
+	) {
+		this.sessionSettings = sessionSettings;
+	}
+
+	async generate(text: string, repositoryPath = process.cwd()): Promise<GeneratedHighlighting> {
 		if (text.length === 0) throw new Error('An empty specification cannot be highlighted.');
 		if (text.length > MAX_TEXT_LENGTH) throw new Error('The specification is too large to highlight.');
 
 		let session: AgentSession | undefined;
 		try {
 			({ session } = await createAgentSession({
+				...await this.sessionSettings('highlighting', repositoryPath),
 				noTools: 'all',
-				sessionManager: SessionManager.inMemory(),
-				thinkingLevel: 'low'
+				sessionManager: SessionManager.inMemory()
 			}));
 			await promptWithTimeout(session, buildHighlightPrompt(text));
 			const output = session.getLastAssistantText();
