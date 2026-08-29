@@ -351,11 +351,12 @@ button.column-resize {
 }
 .tabs {
   display: flex;
+  gap: 6px;
   min-width: 0;
   overflow-x: auto;
   height: 38px;
-  border-bottom: 1px solid var(--line);
-  background: #0f100e;
+  padding: 4px 6px;
+  background: #121311;
   scrollbar-width: none;
 }
 .tab {
@@ -364,24 +365,14 @@ button.column-resize {
   align-items: center;
   min-width: 135px;
   max-width: 210px;
-  border-right: 1px solid var(--line);
-  background: #111210;
+  border-radius: 3px;
+  background: #171815;
   color: #777a71;
   font: 500 10px/1 var(--font-mono);
 }
 .tab.active {
-  background: #161714;
+  background: #1e1f1b;
   color: var(--text);
-}
-.tab.active::after {
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 1px;
-  background: var(--accent);
-  content: "";
-}
-.tab.attention::after {
-  background: var(--danger);
 }
 .tab-select {
   display: flex;
@@ -412,6 +403,10 @@ button.column-resize {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 120ms ease;
+}
+.tab:not(.active):hover .tab-select > span:nth-child(2) {
+  color: var(--text);
 }
 .tab-close {
   display: grid;
