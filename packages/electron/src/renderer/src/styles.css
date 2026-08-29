@@ -95,7 +95,7 @@ button:focus-visible,
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font: 600 8px/1 var(--font-mono);
+  font: 400 8px/1 var(--font-mono);
   letter-spacing: 0.12em;
   text-align: left;
   transition: color 140ms ease;
@@ -109,18 +109,25 @@ button:focus-visible,
 }
 .repository-identity strong {
   flex: 0 0 auto;
-  color: inherit;
-  font-size: 10px;
+  color: var(--text-secondary);
+  font-weight: inherit;
+  font-size: 12px;
   letter-spacing: 0.04em;
+  transition: color 140ms ease;
 }
 .repository-identity span {
   max-width: min(45vw, 520px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: inherit;
-  font-size: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
   letter-spacing: 0;
+  transition: color 140ms ease;
+}
+.repository-identity:hover:not(:disabled) strong,
+.repository-identity:hover:not(:disabled) span {
+  color: var(--text);
 }
 .repository-actions {
   justify-self: end;
