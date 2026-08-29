@@ -63,6 +63,7 @@
 	let activePaneIndex = $state(0);
 	let modalPaneIndex = $state(0);
 	let navigatorWidths = $state([180, 180]);
+	let rightNavigatorVisible = $state(false);
 	let editorSplit = $state(50);
 	let layoutDrag = $state<LayoutDrag | null>(null);
 	let projectState = $state<HuzzahProjectState | null>(null);
@@ -900,6 +901,9 @@
 			if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
 				event.preventDefault(); commandPaletteOpen = true; return;
 			}
+			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b' && repository) {
+				event.preventDefault(); rightNavigatorVisible = !rightNavigatorVisible; return;
+			}
 			if (event.key === 'Escape' && newFileOpen) { newFileOpen = false; return; }
 			if (event.key === 'Escape' && newFolderOpen) { newFolderOpen = false; return; }
 			if (event.key === 'Escape' && renameFileOpen) { renameFileOpen = false; return; }
@@ -952,31 +956,33 @@
 				{#each editorPanes as pane, editorIndex}
 					{@const activeTab = activeTabFor(pane)}
 					{@const displayedTree = displayedTreeFor(editorIndex)}
-					<div class:active={activePaneIndex === editorIndex} class="editor-workspace" style={`grid-template-columns: ${navigatorWidths[editorIndex]}px 5px minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => activePaneIndex = editorIndex}>
-						<aside class="sidebar">
-							<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
-								<div class="file-tree">
-									{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
-										{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
-											<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
-												{#if node.type === 'directory'}<ChevronRight class={`tree-chevron${pane.expandedPaths.has(node.path) ? ' expanded' : ''}`} size={12} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="tree-spacer"></span><FileIcon class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{/if}
-												<span class="tree-name">{node.name}</span>
-											</button>
-										{/each}
-									{/if}
-								</div>
-							</nav>
-						</aside>
-						<button
-							class="column-resize navigator-resize"
-							class:dragging={layoutDrag?.kind === 'navigator' && layoutDrag.paneIndex === editorIndex}
-							aria-label={`Resize ${editorIndex === 0 ? 'left' : 'right'} file navigator`}
-							type="button"
-							title="Drag to resize file navigator"
-							onpointerdown={(event) => beginNavigatorResize(event, editorIndex)}
-							onkeydown={(event) => resizeNavigatorWithKeyboard(event, editorIndex)}
-							ondblclick={() => navigatorWidths[editorIndex] = 180}
-						><span></span></button>
+					<div class:active={activePaneIndex === editorIndex} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || rightNavigatorVisible ? `${navigatorWidths[editorIndex]}px 5px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => activePaneIndex = editorIndex}>
+						{#if editorIndex === 0 || rightNavigatorVisible}
+							<aside class="sidebar">
+								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
+									<div class="file-tree">
+										{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
+											{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
+												<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
+													{#if node.type === 'directory'}<ChevronRight class={`tree-chevron${pane.expandedPaths.has(node.path) ? ' expanded' : ''}`} size={12} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="tree-spacer"></span><FileIcon class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{/if}
+													<span class="tree-name">{node.name}</span>
+												</button>
+											{/each}
+										{/if}
+									</div>
+								</nav>
+							</aside>
+							<button
+								class="column-resize navigator-resize"
+								class:dragging={layoutDrag?.kind === 'navigator' && layoutDrag.paneIndex === editorIndex}
+								aria-label={`Resize ${editorIndex === 0 ? 'left' : 'right'} file navigator`}
+								type="button"
+								title="Drag to resize file navigator"
+								onpointerdown={(event) => beginNavigatorResize(event, editorIndex)}
+								onkeydown={(event) => resizeNavigatorWithKeyboard(event, editorIndex)}
+								ondblclick={() => navigatorWidths[editorIndex] = 180}
+							><span></span></button>
+						{/if}
 
 						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
 							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
