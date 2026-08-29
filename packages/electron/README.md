@@ -23,6 +23,7 @@ Keyboard shortcuts:
 - `Command/Ctrl + O`: open a repository
 - `Command/Ctrl + W`: close the active tab
 - `Command/Ctrl + S`: save the active tab immediately
+- `Command/Ctrl + Enter`: review and synchronize saved specification changes
 
 ## Generated metadata v1
 

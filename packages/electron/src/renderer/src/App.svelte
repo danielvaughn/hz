@@ -109,6 +109,7 @@
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
+	let synchronizationShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘↵' : 'Ctrl+Enter');
 	let mappingShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M');
 	let specificationChanges = $derived(projectState?.git.status === 'ready' ? projectState.git.changes : []);
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
@@ -1077,6 +1078,9 @@
 			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b' && repository) {
 				event.preventDefault(); rightNavigatorVisible = !rightNavigatorVisible; return;
 			}
+			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === 'Enter') {
+				event.preventDefault(); void openReview(); return;
+			}
 			if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyM') {
 				const selectedPath = specificationSelection?.path;
 				if (selectedPath) {
@@ -1235,7 +1239,7 @@
 								class="divider-sync"
 								type="button"
 								aria-label={loadingReview ? 'Preparing synchronization review' : 'Synchronize editor panes'}
-								title={canSync ? 'Review and synchronize changes' : 'No specification changes to synchronize'}
+								title={canSync ? `Review and synchronize changes (${synchronizationShortcut})` : 'No specification changes to synchronize'}
 								onclick={() => openReview()}
 								disabled={!canSync || loadingReview}
 							><ChevronsRight size={17} strokeWidth={1.75} aria-hidden="true" /></button>
