@@ -22,17 +22,17 @@
 	} = $props();
 
 	let selectedId = $state('');
-	let width = $state(650);
 	let commitMessage = $state('');
 	let commitDescription = $state('');
-	let dragging = $state(false);
 	let initializedProposalId = $state('');
 	let expandedReviewPaths = $state(new Set<string>());
+	let reviewTreeWidth = $state(180);
+	let resizingReviewTree = $state(false);
+	let reviewTreeBounds: { left: number; width: number } | null = null;
 
 	let readyProposal = $derived(proposal.status === 'ready' ? proposal : null);
 	let selected = $derived(readyProposal?.operations.find((file) => file.id === selectedId) ?? readyProposal?.operations[0] ?? null);
 	let sourceFiles = $derived(readyProposal?.operations.filter((file) => !file.generatedMetadata) ?? []);
-	let metadataFiles = $derived(readyProposal?.operations.filter((file) => file.generatedMetadata) ?? []);
 	let failedHighlighting = $derived(readyProposal?.highlighting.filter((result) => result.status === 'error') ?? []);
 	let additions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.additions, 0) ?? 0);
 	let deletions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.deletions, 0) ?? 0);
@@ -45,10 +45,7 @@
 		selectedId = sourceFiles[0]?.id ?? readyProposal.operations[0]?.id ?? '';
 		commitMessage = readyProposal.commitMessage;
 		commitDescription = readyProposal.commitDescription;
-		expandedReviewPaths = new Set(
-			collectReviewDirectories(buildReviewTree(readyProposal.operations))
-				.filter((path) => path !== '.huzzah' && !path.startsWith('.huzzah/'))
-		);
+		expandedReviewPaths = new Set(collectReviewDirectories(buildReviewTree(readyProposal.operations)));
 	});
 
 	function commonDirectory(files: ProposalFileOperation[]): string[] {
@@ -108,22 +105,37 @@
 		expandedReviewPaths = next;
 	}
 
-	function beginResize(event: PointerEvent): void {
+	function beginReviewTreeResize(event: PointerEvent): void {
 		event.preventDefault();
-		dragging = true;
-		document.body.classList.add('review-resizing');
-		window.addEventListener('pointermove', resize);
-		window.addEventListener('pointerup', finishResize, { once: true });
+		const bounds = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect();
+		if (!bounds) return;
+		reviewTreeBounds = { left: bounds.left, width: bounds.width };
+		resizingReviewTree = true;
+		document.body.classList.add('layout-resizing');
+		window.addEventListener('pointermove', resizeReviewTree);
+		window.addEventListener('pointerup', finishReviewTreeResize, { once: true });
 	}
 
-	function resize(event: PointerEvent): void {
-		width = Math.max(390, Math.min(820, window.innerWidth - event.clientX));
+	function resizeReviewTree(event: PointerEvent): void {
+		if (!reviewTreeBounds) return;
+		const maximum = Math.max(130, reviewTreeBounds.width - 220);
+		reviewTreeWidth = Math.min(maximum, Math.max(130, event.clientX - reviewTreeBounds.left));
 	}
 
-	function finishResize(): void {
-		dragging = false;
-		document.body.classList.remove('review-resizing');
-		window.removeEventListener('pointermove', resize);
+	function finishReviewTreeResize(): void {
+		resizingReviewTree = false;
+		reviewTreeBounds = null;
+		document.body.classList.remove('layout-resizing');
+		window.removeEventListener('pointermove', resizeReviewTree);
+		window.removeEventListener('pointerup', finishReviewTreeResize);
+	}
+
+	function resizeReviewTreeWithKeyboard(event: KeyboardEvent): void {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		const containerWidth = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? 600;
+		const maximum = Math.max(130, containerWidth - 220);
+		reviewTreeWidth = Math.min(maximum, Math.max(130, reviewTreeWidth + (event.key === 'ArrowLeft' ? -10 : 10)));
 	}
 
 	function navigateDiff(event: KeyboardEvent & { currentTarget: HTMLDivElement }): void {
@@ -132,13 +144,11 @@
 	}
 
 	onDestroy(() => {
-		finishResize();
+		finishReviewTreeResize();
 	});
 </script>
 
-<aside class:dragging class="review-panel" style={`width: ${width}px`} aria-label="Reconciliation proposal review">
-	<button class="review-resize" aria-label="Resize review panel" title="Drag to resize" onpointerdown={beginResize}><span></span></button>
-
+<section class="review-panel" aria-label="Source synchronization review">
 	{#if loading}
 		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Inspecting changed specifications and current source…</small></div>
 	{:else if proposal.status === 'error' || proposal.status === 'stale'}
@@ -153,19 +163,8 @@
 			{#if proposal.status === 'stale'}<button onclick={onReject}>DISMISS</button>{/if}
 		</div>
 	{:else}
-		<header class="review-panel-title">
-			<span>{proposal.operations.length} FILES CHANGED</span>
-			<div class="review-title-metrics"><i>+{additions}</i><b>−{deletions}</b><span>{proposal.usage.tokens.total.toLocaleString()} TOKENS</span><span>${proposal.usage.estimatedCostUsd.toFixed(4)}</span></div>
-		</header>
-
-		<div class="review-files-and-diff">
+		<div class="review-files-and-diff" style={`grid-template-columns: ${reviewTreeWidth}px 5px minmax(0, 1fr)`}>
 			<nav class="affected-files" aria-label="Affected files">
-				{#if metadataFiles.length > 0}
-					<button class="metadata-summary" onclick={() => toggleReviewDirectory('.huzzah')}>
-						<span>GENERATED METADATA</span><strong>{metadataFiles.length} {metadataFiles.length === 1 ? 'FILE' : 'FILES'}</strong>
-						<small>+{metadataFiles.reduce((sum, file) => sum + file.additions, 0)} −{metadataFiles.reduce((sum, file) => sum + file.deletions, 0)}</small>
-					</button>
-				{/if}
 				<div class="file-operation-list">
 					{#each visibleReviewTree as node (node.path)}
 						<button
@@ -181,6 +180,16 @@
 					{/each}
 				</div>
 			</nav>
+			<button
+				class:dragging={resizingReviewTree}
+				class="column-resize review-tree-resize"
+				type="button"
+				aria-label="Resize review file tree"
+				title="Drag to resize review file tree"
+				onpointerdown={beginReviewTreeResize}
+				onkeydown={resizeReviewTreeWithKeyboard}
+				ondblclick={() => reviewTreeWidth = 180}
+			><span></span></button>
 
 			<section class="proposal-diff" aria-label="Selected file diff">
 				{#if selected}
@@ -203,10 +212,15 @@
 			</section>
 		</div>
 
+		<header class="review-panel-title">
+			<span>{proposal.operations.length} FILES CHANGED</span>
+			<div class="review-title-metrics"><i>+{additions}</i><b>−{deletions}</b><span>{proposal.usage.tokens.total.toLocaleString()} TOKENS</span><span>${proposal.usage.estimatedCostUsd.toFixed(4)}</span></div>
+		</header>
+
 		<div class="review-notes">
-			{#if failedHighlighting.length > 0}<details open><summary>HIGHLIGHTING <span>{failedHighlighting.length}</span></summary><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></details>{/if}
-			<details open><summary>ASSUMPTIONS <span>{proposal.assumptions.length}</span></summary><ul>{#each proposal.assumptions as assumption}<li>{assumption}</li>{/each}</ul></details>
-			<details open><summary>WARNINGS <span>{proposal.warnings.length}</span></summary><ul class="warnings">{#each proposal.warnings as warning}<li>{warning}</li>{/each}</ul></details>
+			{#if failedHighlighting.length > 0}<section class="review-note"><h3>HIGHLIGHTING <span>{failedHighlighting.length}</span></h3><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></section>{/if}
+			<section class="review-note assumptions"><h3>ASSUMPTIONS</h3><ul>{#each proposal.assumptions as assumption}<li>{assumption}</li>{/each}</ul></section>
+			<section class="review-note"><h3>WARNINGS</h3><ul class="warnings">{#each proposal.warnings as warning}<li>{warning}</li>{/each}</ul></section>
 		</div>
 
 		<footer class="review-footer">
@@ -221,7 +235,6 @@
 				<button class="approve" onclick={() => onApprove('commit-sync', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT SYNC</button>
 				<button class="approve-all" onclick={() => onApprove('commit-all', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT ALL</button>
 			</div>
-			<small>PROPOSAL RELATIVE TO CURRENT FILES · UNTRACKED FILES EXCLUDED · COMMIT ALL INCLUDES EVERY TRACKED WORKING-TREE CHANGE</small>
 		</footer>
 	{/if}
-</aside>
+</section>

@@ -1141,12 +1141,34 @@
 	{/if}
 
 	{#if repositoryState.status === 'ready' && repository}
-		<div class:review-open={reviewProposal !== null || (loadingReview && reviewProposal === null)} class="workspace">
+		<div class="workspace">
 			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>
 				{#each editorPanes as pane, editorIndex}
 					{@const activeTab = activeTabFor(pane)}
 					{@const displayedTree = displayedTreeFor(editorIndex)}
 					<div class:active={activePaneIndex === editorIndex} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || rightNavigatorVisible ? `${navigatorWidths[editorIndex]}px 5px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => activePaneIndex = editorIndex}>
+						{#if editorIndex === 1 && loadingReview && reviewProposal === null}
+							<section class="synchronization-panel" aria-label="Synchronization in progress">
+								<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
+									<div class="synchronization-processes">
+										<div class="synchronization-process">
+											<span class="synchronization-label">HIGHLIGHTING</span>
+											<div class="synchronization-track" role="progressbar" aria-label="Highlighting in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(highlightingProgress)}>
+												<span class:finishing={synchronizationFinishing} style={`width: ${highlightingProgress}%`}></span>
+											</div>
+										</div>
+										<div class="synchronization-process">
+											<span class="synchronization-label">SYNCHRONIZING</span>
+											<div class="synchronization-track" role="progressbar" aria-label="Synchronization in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(synchronizationProgress)}>
+												<span class:finishing={synchronizationFinishing} style={`width: ${synchronizationProgress}%`}></span>
+											</div>
+										</div>
+									</div>
+								</div>
+							</section>
+						{:else if editorIndex === 1 && reviewProposal}
+							<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />
+						{:else}
 						{#if editorIndex === 0 || rightNavigatorVisible}
 							<aside class="sidebar">
 								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
@@ -1221,6 +1243,7 @@
 								</div>
 							{:else}<div class="welcome-state"></div>{/if}
 						</section>
+						{/if}
 					</div>
 					{#if editorIndex === 0}
 						<div class="editor-divider">
@@ -1234,39 +1257,20 @@
 								onkeydown={resizeEditorsWithKeyboard}
 								ondblclick={() => editorSplit = 50}
 							><span></span></button>
-							<button
-								class:available={canSync}
-								class="divider-sync"
-								type="button"
-								aria-label={loadingReview ? 'Preparing synchronization review' : 'Synchronize editor panes'}
-								title={canSync ? `Review and synchronize changes (${synchronizationShortcut})` : 'No specification changes to synchronize'}
-								onclick={() => openReview()}
-								disabled={!canSync || loadingReview}
-							><ChevronsRight size={17} strokeWidth={1.75} aria-hidden="true" /></button>
+							{#if canSync}
+								<button
+									class="divider-sync available"
+									type="button"
+									aria-label={loadingReview ? 'Preparing synchronization review' : 'Synchronize editor panes'}
+									title={`Review and synchronize changes (${synchronizationShortcut})`}
+									onclick={() => openReview()}
+									disabled={loadingReview}
+								><ChevronsRight size={17} strokeWidth={1.75} aria-hidden="true" /></button>
+							{/if}
 						</div>
 					{/if}
 				{/each}
 			</div>
-			{#if loadingReview && reviewProposal === null}
-				<aside class="synchronization-panel" aria-label="Synchronization in progress">
-					<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
-						<div class="synchronization-processes">
-							<div class="synchronization-process">
-								<span class="synchronization-label">HIGHLIGHTING</span>
-								<div class="synchronization-track" role="progressbar" aria-label="Highlighting in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(highlightingProgress)}>
-									<span class:finishing={synchronizationFinishing} style={`width: ${highlightingProgress}%`}></span>
-								</div>
-							</div>
-							<div class="synchronization-process">
-								<span class="synchronization-label">SYNCHRONIZING</span>
-								<div class="synchronization-track" role="progressbar" aria-label="Synchronization in progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(synchronizationProgress)}>
-									<span class:finishing={synchronizationFinishing} style={`width: ${synchronizationProgress}%`}></span>
-								</div>
-							</div>
-						</div>
-					</div>
-				</aside>
-			{:else if reviewProposal}<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />{/if}
 		</div>
 	{:else}
 		<section class="launch-screen">
