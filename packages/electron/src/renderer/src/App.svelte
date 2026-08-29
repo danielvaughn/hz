@@ -326,9 +326,13 @@
 			window.alert('A file save is still in progress. Try again when it finishes.');
 			return false;
 		}
-		const changed = candidates.filter((tab) => tab.dirty || tab.conflict !== undefined || !!tab.saveError);
+		const changed = candidates.filter(hasUnsavedChanges);
 		if (changed.length === 0) return true;
 		return window.confirm(`Discard unsaved changes ${scope}?`);
+	}
+
+	function hasUnsavedChanges(tab: OpenTab): boolean {
+		return !!(tab.dirty || tab.conflict !== undefined || tab.saveError);
 	}
 
 	async function chooseRepository(): Promise<void> {
@@ -810,9 +814,14 @@
 		event.stopPropagation();
 		activePaneIndex = paneIndex;
 		const pane = editorPanes[paneIndex];
-		const originalIndex = pane.tabs.findIndex((tab) => tab.path === path);
-		const tab = pane.tabs[originalIndex];
-		if (!tab || tab.saving || !confirmDiscardChanges(`in ${tab.name}`, [tab])) return;
+		const tab = pane.tabs.find((candidate) => candidate.path === path);
+		if (!tab || tab.saving) return;
+		if (hasUnsavedChanges(tab)) {
+			const choice = await window.desktop.confirmUnsavedChanges(tab.name);
+			if (choice === 'cancel' || (choice === 'save' && !await saveTab(path, paneIndex))) return;
+		}
+		const originalIndex = pane.tabs.findIndex((candidate) => candidate.path === path);
+		if (originalIndex < 0) return;
 		const wasActive = pane.activePath === path;
 		pane.tabs = pane.tabs.filter((tab) => tab.path !== path);
 		if (wasActive) pane.activePath = pane.tabs[Math.min(originalIndex, pane.tabs.length - 1)]?.path ?? null;
@@ -975,10 +984,10 @@
 									{@const fileIconUrl = fileTypeIconUrl(tab.path)}
 									<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
 										<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}>
-											{#if fileIconUrl}<span class:dirty={tab.dirty} class="tab-file-type-icon"><img src={fileIconUrl} alt="" aria-hidden="true" /></span>{:else}<span class:dirty={tab.dirty} class="tab-file-mark"></span>{/if}
+											{#if fileIconUrl}<span class="tab-file-type-icon"><img src={fileIconUrl} alt="" aria-hidden="true" /></span>{:else}<span class="tab-file-mark"></span>{/if}
 											<span>{tab.name}</span>
 										</button>
-										<button class="tab-close" aria-label={`Close ${tab.name}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}><X size={14} strokeWidth={1.5} aria-hidden="true" /></button>
+										<button class:dirty={hasUnsavedChanges(tab)} class="tab-close" aria-label={`Close ${tab.name}${hasUnsavedChanges(tab) ? ', unsaved changes' : ''}`} onclick={(event) => void closeTab(event, tab.path, editorIndex)}><X size={14} strokeWidth={1.5} aria-hidden="true" /></button>
 									</div>
 								{/each}
 							</div>{/if}

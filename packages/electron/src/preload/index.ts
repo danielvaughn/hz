@@ -38,6 +38,8 @@ const desktop: DesktopApi = Object.freeze({
   copyPath: (request) => ipcRenderer.invoke("repository:copy-path", request),
   showRepositoryContextMenu: (request) =>
     ipcRenderer.invoke("repository:show-context-menu", request),
+  confirmUnsavedChanges: (fileName) =>
+    ipcRenderer.invoke("dialog:confirm-unsaved-changes", fileName),
   writeFile: (request) => ipcRenderer.invoke("repository:write-file", request),
   getProjectState: () => ipcRenderer.invoke("project:get-state"),
   initializeProject: () => ipcRenderer.invoke("project:initialize"),

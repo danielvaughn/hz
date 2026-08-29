@@ -43,6 +43,8 @@ export type SaveFileResult =
   | { status: "saved"; preview: Extract<FilePreview, { kind: "text" }> }
   | { status: "conflict"; disk: FilePreview | null };
 
+export type UnsavedChangesChoice = "save" | "discard" | "cancel";
+
 export type CreateFileRequest = {
   repositoryPath: string;
   path: string;
@@ -343,6 +345,7 @@ export type DesktopApi = Readonly<{
   showRepositoryContextMenu: (
     request: RepositoryContextMenuRequest,
   ) => Promise<RepositoryContextMenuAction | null>;
+  confirmUnsavedChanges: (fileName: string) => Promise<UnsavedChangesChoice>;
   writeFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   onRepositoryChange: (
     listener: (change: RepositoryChange) => void,

@@ -394,13 +394,7 @@ button.column-resize {
   flex: 0 0 auto;
   border: 1px solid currentColor;
 }
-.tab-file-mark.dirty {
-  border-color: var(--accent);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px rgba(217, 164, 80, 0.12);
-}
 .tab-file-type-icon {
-  position: relative;
   display: grid;
   place-items: center;
   width: 16px;
@@ -412,20 +406,6 @@ button.column-resize {
   width: 16px;
   height: 16px;
 }
-.tab-file-type-icon.dirty::after {
-  position: absolute;
-  right: -2px;
-  bottom: -1px;
-  width: 5px;
-  height: 5px;
-  border: 1px solid #171815;
-  border-radius: 50%;
-  background: var(--accent);
-  content: "";
-}
-.tab.active .tab-file-type-icon.dirty::after {
-  border-color: #1e1f1b;
-}
 .tab-select > span:nth-child(2) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -436,6 +416,7 @@ button.column-resize {
   color: var(--text);
 }
 .tab-close {
+  position: relative;
   display: grid;
   place-items: center;
   width: 22px;
@@ -451,6 +432,32 @@ button.column-resize {
   transition:
     color 120ms ease,
     background 120ms ease;
+}
+.tab-close svg {
+  transition: opacity 120ms ease;
+}
+.tab-close.dirty::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  content: "";
+  transform: translate(-50%, -50%);
+  transition: opacity 120ms ease;
+}
+.tab-close.dirty svg {
+  opacity: 0;
+}
+.tab-close.dirty:hover::before,
+.tab-close.dirty:focus-visible::before {
+  opacity: 0;
+}
+.tab-close.dirty:hover svg,
+.tab-close.dirty:focus-visible svg {
+  opacity: 1;
 }
 .tab-close:hover {
   color: var(--text);

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
-import type { MenuItemConstructorOptions } from 'electron';
+import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -259,6 +259,24 @@ function registerDesktopIpc(): void {
 					];
 			Menu.buildFromTemplate(template).popup({ window, callback: () => resolve(selectedAction) });
 		});
+	});
+	ipcMain.handle('dialog:confirm-unsaved-changes', async (event, fileName: unknown) => {
+		if (typeof fileName !== 'string' || !fileName.trim()) throw new Error('A file name is required.');
+		const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+		const options: MessageBoxOptions = {
+			type: 'warning',
+			buttons: ['Save', "Don't Save", 'Cancel'],
+			defaultId: 0,
+			cancelId: 2,
+			noLink: true,
+			title: 'Unsaved Changes',
+			message: `Do you want to save the changes you made to ${fileName}?`,
+			detail: "Your changes will be lost if you don't save them."
+		};
+		const result = window
+			? await dialog.showMessageBox(window, options)
+			: await dialog.showMessageBox(options);
+		return (['save', 'discard', 'cancel'] as const)[result.response] ?? 'cancel';
 	});
 	ipcMain.handle('repository:write-file', (_event, request: unknown) => {
 		if (!isSaveFileRequest(request) || request.path.length === 0) {
