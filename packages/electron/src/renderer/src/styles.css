@@ -75,6 +75,11 @@ button:focus-visible,
 .app-shell.has-header {
   grid-template-rows: 52px minmax(0, 1fr);
 }
+.settings-page {
+  width: 100%;
+  height: 100%;
+  background: var(--void);
+}
 .titlebar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

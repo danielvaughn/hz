@@ -100,6 +100,7 @@
 	let renameFileError = $state('');
 	let renamingFile = $state(false);
 	let commandPaletteOpen = $state(false);
+	let activePage = $state<'workspace' | 'settings'>('workspace');
 	let metadataRequest = 0;
 	let synchronizationFrame: number | undefined;
 	let synchronizationRun = 0;
@@ -1065,6 +1066,7 @@
 	}
 	onMount(() => {
 		const handleKeydown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape' && activePage === 'settings') { activePage = 'workspace'; return; }
 			const activePane = editorPanes[activePaneIndex];
 			const activePath = activePane?.activePath;
 			if (event.key === 'Escape' && commandPaletteOpen) { commandPaletteOpen = false; return; }
@@ -1095,6 +1097,7 @@
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
 		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
+		const unsubscribeOpenSettings = window.desktop.onOpenSettingsRequest(() => { activePage = 'settings'; });
 		const unsubscribeProject = window.desktop.onProjectStateChange((state) => {
 			if (repository?.path === state.repositoryPath) {
 				projectState = state;
@@ -1106,12 +1109,15 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeOpenSettings(); unsubscribeProject(); };
 	});
 </script>
 
-<svelte:head><title>{repository ? `${repository.name} — Huzzah` : 'Huzzah'}</title></svelte:head>
+<svelte:head><title>{activePage === 'settings' ? 'Settings — Huzzah' : repository ? `${repository.name} — Huzzah` : 'Huzzah'}</title></svelte:head>
 
+{#if activePage === 'settings'}
+	<main class="settings-page" aria-label="Settings"></main>
+{:else}
 <main class:has-header={repository !== null} class="app-shell">
 	{#if repository}
 		<header class="titlebar">
@@ -1269,6 +1275,7 @@
 		</section>
 	{/if}
 </main>
+{/if}
 
 {#if commandPaletteOpen}
 	<div class="palette-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) commandPaletteOpen = false; }}>

@@ -40,14 +40,41 @@ function requestOpenRepository(window?: BrowserWindow): void {
 	if (target && !target.isDestroyed()) target.webContents.send('repository:request-open');
 }
 
+function requestOpenSettings(window?: BrowserWindow): void {
+	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	if (target && !target.isDestroyed()) target.webContents.send('app:request-settings');
+}
+
 function updateCloseRepositoryMenu(): void {
 	const item = Menu.getApplicationMenu()?.getMenuItemById('close-repository');
 	if (item) item.enabled = repositoryService.root !== null;
 }
 
 function createApplicationMenu(): void {
+	const settingsItem: MenuItemConstructorOptions = {
+		label: process.platform === 'darwin' ? 'Settings…' : 'Settings',
+		accelerator: 'CmdOrCtrl+,',
+		click: (_item, window) => requestOpenSettings(
+			window instanceof BrowserWindow ? window : undefined
+		)
+	};
 	const template: MenuItemConstructorOptions[] = [
-		...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+		...(process.platform === 'darwin' ? [{
+			label: app.name,
+			submenu: [
+				{ role: 'about' as const },
+				{ type: 'separator' as const },
+				settingsItem,
+				{ type: 'separator' as const },
+				{ role: 'services' as const },
+				{ type: 'separator' as const },
+				{ role: 'hide' as const },
+				{ role: 'hideOthers' as const },
+				{ role: 'unhide' as const },
+				{ type: 'separator' as const },
+				{ role: 'quit' as const }
+			]
+		}] : []),
 		{
 			label: 'File',
 			submenu: [
@@ -69,7 +96,12 @@ function createApplicationMenu(): void {
 				},
 				...(process.platform === 'darwin'
 					? []
-					: [{ type: 'separator' as const }, { role: 'quit' as const }])
+					: [
+						{ type: 'separator' as const },
+						settingsItem,
+						{ type: 'separator' as const },
+						{ role: 'quit' as const }
+					])
 			]
 		},
 		{ role: 'editMenu' },
