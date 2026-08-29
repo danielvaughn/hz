@@ -152,7 +152,10 @@
 			'.cm-intent-modifier': { color: '#b5a5d2' },
 			'.cm-source-map-line': {
 				backgroundColor: 'rgba(217, 164, 80, 0.028)',
-				boxShadow: 'inset 2px 0 0 rgba(217, 164, 80, 0.38)'
+				backgroundImage: 'linear-gradient(rgba(217, 164, 80, 0.38), rgba(217, 164, 80, 0.38))',
+				backgroundPosition: '4px 0',
+				backgroundRepeat: 'no-repeat',
+				backgroundSize: '2px 100%'
 			},
 			'.cm-source-map-range': {
 				backgroundColor: 'rgba(217, 164, 80, 0.065)',
