@@ -43,6 +43,12 @@
 			usage?: InferenceUsage;
 			error?: string;
 		};
+		mapping?: {
+			status: 'running' | 'complete' | 'error';
+			model?: InferenceModel;
+			usage?: InferenceUsage;
+			error?: string;
+		};
 	};
 	type VisibleNode = RepositoryTreeNode & { depth: number };
 	type EditorPaneState = {
@@ -97,6 +103,7 @@
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
+	let mappingShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M');
 	let specificationChanges = $derived(projectState?.git.status === 'ready' ? projectState.git.changes : []);
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
 	let focusedTab = $derived(activeTabFor(editorPanes[activePaneIndex]));
@@ -615,6 +622,45 @@
 		}
 	}
 
+	async function regenerateMappings(path: string): Promise<void> {
+		if (!repository || !isSpecification(path) || loadingReview || reviewProposal) return;
+		if (!specificationSelection || specificationSelection.path !== path || editorPanes[0].activePath !== path) return;
+		commandPaletteOpen = false;
+		const tab = editorPanes[0].tabs.find((candidate) => candidate.path === path);
+		if (!tab || tab.preview?.kind !== 'text' || tab.conflict !== undefined || tab.mapping?.status === 'running') return;
+		if (allOpenTabs().some((candidate) => candidate.path !== path &&
+			(candidate.dirty || candidate.saving || candidate.conflict !== undefined))) {
+			editorPanes[0].tabs = editorPanes[0].tabs.map((candidate) => candidate.path === path ? {
+				...candidate,
+				mapping: { status: 'error', error: 'Save or resolve all open file changes before regenerating mappings.' }
+			} : candidate);
+			return;
+		}
+		if (tab.dirty && !(await saveTab(path, 0))) return;
+		projectActionError = '';
+		editorPanes[0].tabs = editorPanes[0].tabs.map((candidate) => candidate.path === path
+			? { ...candidate, mapping: { status: 'running' } }
+			: candidate);
+		try {
+			const result = await window.desktop.regenerateMappings({
+				repositoryPath: repository.path,
+				specificationPath: path
+			});
+			for (const pane of editorPanes) {
+				pane.tabs = pane.tabs.map((candidate) => candidate.path === path ? {
+					...candidate,
+					metadata: result.metadata,
+					metadataLoading: false,
+					mapping: { status: 'complete', model: result.model, usage: result.usage }
+				} : candidate);
+			}
+		} catch (error) {
+			editorPanes[0].tabs = editorPanes[0].tabs.map((candidate) => candidate.path === path
+				? { ...candidate, mapping: { status: 'error', error: errorMessage(error) } }
+				: candidate);
+		}
+	}
+
 	async function openRepositoryContextMenu(event: MouseEvent, node: RepositoryTreeNode, paneIndex: number): Promise<void> {
 		event.preventDefault();
 		activePaneIndex = paneIndex;
@@ -919,6 +965,15 @@
 			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b' && repository) {
 				event.preventDefault(); rightNavigatorVisible = !rightNavigatorVisible; return;
 			}
+			if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyM') {
+				const selectedPath = specificationSelection?.path;
+				if (selectedPath) {
+					event.preventDefault();
+					event.stopPropagation();
+					void regenerateMappings(selectedPath);
+				}
+				return;
+			}
 			if (event.key === 'Escape' && newFileOpen) { newFileOpen = false; return; }
 			if (event.key === 'Escape' && newFolderOpen) { newFolderOpen = false; return; }
 			if (event.key === 'Escape' && renameFileOpen) { renameFileOpen = false; return; }
@@ -927,7 +982,7 @@
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath, activePaneIndex); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && activePath) { event.preventDefault(); void saveTab(activePath, activePaneIndex); }
 		};
-		window.addEventListener('keydown', handleKeydown);
+		window.addEventListener('keydown', handleKeydown, true);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
 		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
@@ -942,7 +997,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeProject(); };
 	});
 </script>
 
@@ -1027,6 +1082,8 @@
 												<div class="conflict-banner save-error" role="alert"><div><strong>SAVE FAILED</strong><span>{activeTab.saveError}</span></div><div class="banner-actions"><button class="primary" onclick={() => retrySave(activeTab.path, editorIndex)}>RETRY</button></div></div>
 											{/if}
 											{#if activeTab.highlighting?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.highlighting.error}</span><button onclick={() => regenerateHighlighting(activeTab.path, editorIndex)}>RETRY</button></div>{/if}
+											{#if activeTab.mapping?.status === 'running'}<div class="highlight-result" role="status"><span>Regenerating source mappings…</span></div>
+											{:else if activeTab.mapping?.status === 'error'}<div class="highlight-result error" role="alert"><span>{activeTab.mapping.error}</span><button onclick={() => regenerateMappings(activeTab.path)}>RETRY</button></div>{/if}
 											<CodeViewer
 												path={activeTab.path}
 												content={activeTab.buffer ?? activeTab.preview.content}
@@ -1109,6 +1166,9 @@
 			<header><span>COMMAND PALETTE</span><kbd>{shortcutKey}⇧P</kbd></header>
 			<button disabled={!focusedTab || !isSpecification(focusedTab.path) || focusedTab.highlighting?.status === 'running'} onclick={() => focusedTab && regenerateHighlighting(focusedTab.path, activePaneIndex)}>
 				<strong>Regenerate Highlighting</strong><span>{focusedTab && isSpecification(focusedTab.path) ? focusedTab.path : 'Open a specification to run this command'}</span>
+			</button>
+			<button disabled={!specificationSelection || editorPanes[0].activePath !== specificationSelection.path || loadingReview || !!reviewProposal} onclick={() => specificationSelection && regenerateMappings(specificationSelection.path)}>
+				<strong>Regenerate Source Mappings</strong><span>{specificationSelection ? `${specificationSelection.path} · ${mappingShortcut}` : 'Place the cursor in a specification to run this command'}</span>
 			</button>
 		</div>
 	</div>

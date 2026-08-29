@@ -9,6 +9,7 @@ import type {
   ApproveSynchronizationResult,
   ApprovalMode,
   RegenerateHighlightingResult,
+	RegenerateMappingsResult,
 	ReconciliationProposal,
   ReviewProposal,
   SpecificationChange,
@@ -226,6 +227,28 @@ export class ProjectService {
     );
     this.scheduleRefresh(0);
     return { metadata, model: generated.model, usage: generated.usage };
+  }
+
+  async regenerateMappings(
+    specificationPath: string,
+  ): Promise<RegenerateMappingsResult> {
+    const repositoryPath = this.requireRepository();
+    const state = await this.refresh();
+    if (
+      state.config.status !== "ready" ||
+      !state.config.specifications.includes(specificationPath)
+    ) {
+      throw new Error(
+        "Mappings can be generated only for configured specification files.",
+      );
+    }
+    const result = await this.reconciliation.regenerateMappings(
+      repositoryPath,
+      state.config.specDirectory,
+      specificationPath,
+    );
+    this.scheduleRefresh(0);
+    return result;
   }
 
   private requireRepository(): string {

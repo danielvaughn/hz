@@ -16,6 +16,7 @@ import type {
 	SaveFileRequest,
 	HuzzahProjectState,
 	RegenerateHighlightingRequest,
+	RegenerateMappingsRequest,
 	RenameFileRequest,
 	RejectSynchronizationRequest,
 	RetryProposalHighlightingRequest,
@@ -139,6 +140,12 @@ function isRepositoryContextMenuRequest(value: unknown): value is RepositoryCont
 function isRegenerateHighlightingRequest(value: unknown): value is RegenerateHighlightingRequest {
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RegenerateHighlightingRequest>;
+	return typeof request.repositoryPath === 'string' && typeof request.specificationPath === 'string';
+}
+
+function isRegenerateMappingsRequest(value: unknown): value is RegenerateMappingsRequest {
+	if (!value || typeof value !== 'object') return false;
+	const request = value as Partial<RegenerateMappingsRequest>;
 	return typeof request.repositoryPath === 'string' && typeof request.specificationPath === 'string';
 }
 
@@ -333,6 +340,13 @@ function registerDesktopIpc(): void {
 			throw new Error('A valid highlighting request for the open repository is required.');
 		}
 		return projectService.regenerateHighlighting(request.specificationPath);
+	});
+	ipcMain.handle('project:regenerate-mappings', (_event, request: unknown) => {
+		if (!repositoryService.root || !isRegenerateMappingsRequest(request) ||
+			request.repositoryPath !== repositoryService.root || request.specificationPath.length === 0) {
+			throw new Error('A valid mapping request for the open repository is required.');
+		}
+		return projectService.regenerateMappings(request.specificationPath);
 	});
 }
 

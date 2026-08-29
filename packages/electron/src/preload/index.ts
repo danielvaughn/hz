@@ -57,6 +57,8 @@ const desktop: DesktopApi = Object.freeze({
     ipcRenderer.invoke("project:get-generated-metadata", specificationPath),
   regenerateHighlighting: (request) =>
     ipcRenderer.invoke("project:regenerate-highlighting", request),
+  regenerateMappings: (request) =>
+    ipcRenderer.invoke("project:regenerate-mappings", request),
   onRepositoryChange: (listener) => {
     const handler = (
       _event: Electron.IpcRendererEvent,

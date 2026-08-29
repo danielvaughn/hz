@@ -35,12 +35,14 @@ import type {
 	ProposalHighlighting,
 	ProposalOperationKind,
 	ProposedSourceMapping,
+	RegenerateMappingsResult,
 	ReconciliationProposal,
 	SourceMapping,
 	SpecificationChange
 } from '../shared/desktop';
 import {
 	generatedArtifactPath,
+	hashGeneratedText,
 	loadGeneratedMetadata,
 	persistGeneratedArtifact,
 	persistGeneratedHighlighting,
@@ -59,6 +61,7 @@ type CommandFailure = Error & { code?: number | string; stdout?: string; stderr?
 export type CapturedSpecification = {
 	change: SpecificationChange;
 	diff: string;
+	content: string | null;
 };
 
 export type ReconciliationSnapshot = {
@@ -94,6 +97,16 @@ export type ReconciliationRunResult = ModelReconciliation & {
 
 export interface ReconciliationRunner {
 	run(repositoryPath: string, snapshot: ReconciliationSnapshot): Promise<ReconciliationRunResult>;
+}
+
+export type MappingRunResult = {
+	mappings: ProposedSourceMapping[];
+	model: InferenceModel;
+	usage: InferenceUsage;
+};
+
+export interface MappingRunner {
+	run(repositoryPath: string, specificationPath: string, specification: string): Promise<MappingRunResult>;
 }
 
 export interface ProposalHighlighter {
@@ -317,12 +330,8 @@ function correctionPrompt(error: unknown): string {
 Return the complete reconciliation proposal again as exactly one valid JSON object. Do not include commentary, analysis, or Markdown fences. Preserve the required summary, commitMessage, commitDescription, assumptions, warnings, and operations with complete file content.`;
 }
 
-function mappingPrompt(snapshot: ReconciliationSnapshot, proposal: ModelReconciliation): string {
-	return `Now return source mappings for the proposed synchronized result. Do not propose or discuss source edits in this response.
-
-Inspect the current .hz files and repository as needed. For files modified or created by the proposal, use the complete proposed contents below rather than their current on-disk contents. Also inspect existing artifacts beneath .huzzah/generated: when a proposed source operation affects a file mapped by an unchanged specification, return refreshed mappings for that specification too.
-
-Return only one valid JSON object:
+function mappingResponseContract(coverage: string, sourceState: string): string {
+	return `Return only one valid JSON object:
 {
   "mappings": [
     {
@@ -335,13 +344,51 @@ Return only one valid JSON object:
 }
 
 Rules:
-- Cover every non-empty line of every changed specification.
-- Return one mapping entry per non-empty specification line.
-- Source ranges are inclusive and 1-based.
-- Map descriptive lines to the closest enclosing implementation declaration.
-- Use only line numbers that exist in the current specification and resulting source.
+- Cover ${coverage}.
+- Return at least one mapping entry per non-empty specification line, using a separate entry for each source file.
+- Never return a mapping entry for a blank specification line.
+- Count specification lines from the complete content below, including leading blank lines.
+- Source ranges use inclusive, 1-based fromLine and toLine values.
+- A specification line may map to multiple source ranges and multiple source files.
+- Return only line numbers; do not count or return columns.
+- Map each specification line to the smallest source range or ranges directly responsible for implementing it.
+- Do not map an entire function, class, or module when narrower statements implement the line.
+- Only when a specification line is descriptive rather than directly executable, map it to the closest enclosing implementation declaration.
+- Use only line numbers that exist in the authoritative specification and ${sourceState}.`;
+}
 
-${JSON.stringify({ specifications: snapshot.specifications, operations: proposal.operations }, null, 2)}`;
+export function buildMappingPrompt(snapshot: ReconciliationSnapshot, proposal: ModelReconciliation): string {
+	const specifications = snapshot.specifications.flatMap(({ change, content }) => content === null ? [] : [{
+		path: change.path,
+		content
+	}]);
+	const proposedSources = proposal.operations.flatMap((operation) =>
+		operation.kind !== 'delete' && operation.content !== undefined
+			? [{ path: operation.path, content: operation.content }]
+			: []
+	);
+	const operations = proposal.operations.map(({ content: _content, ...operation }) => operation);
+	return `Now return source mappings for the proposed synchronized result. Do not propose or discuss source edits in this response.
+
+The complete changed specifications and complete proposed source files below are authoritative. Preserve their exact line numbering, including every leading and interior blank line. For source files not included below, inspect the repository as needed. Also inspect existing artifacts beneath .huzzah/generated: when a proposed source operation affects a file mapped by an unchanged specification, return refreshed mappings for that specification too.
+
+${mappingResponseContract('every non-empty line of every changed specification', 'resulting source')}
+
+<mapping-context-json>
+${JSON.stringify({ specifications, operations, proposedSources }, null, 2)}
+</mapping-context-json>`;
+}
+
+export function buildMappingRegenerationPrompt(specificationPath: string, specification: string): string {
+	return `Regenerate source mappings for the complete specification below. Do not propose, modify, or discuss source edits.
+
+Inspect the current repository and the existing artifact beneath .huzzah/generated to find the source files that implement this specification. Treat existing mappings only as clues and independently verify the smallest responsible ranges. The complete specification below is authoritative. Preserve its exact line numbering, including every leading and interior blank line.
+
+${mappingResponseContract('every non-empty line of the specification', 'current source')}
+
+<mapping-context-json>
+${JSON.stringify({ specifications: [{ path: specificationPath, content: specification }] }, null, 2)}
+</mapping-context-json>`;
 }
 
 function parseMappingResponse(value: string): ProposedSourceMapping[] {
@@ -417,7 +464,7 @@ export class AgentReconciliationRunner implements ReconciliationRunner {
 				if (!output) throw new Error('The reconciler returned no corrected proposal.');
 				proposal = parseReconciliationResponse(output);
 			}
-			await promptWithTimeout(session, mappingPrompt(snapshot, proposal));
+			await promptWithTimeout(session, buildMappingPrompt(snapshot, proposal));
 			const mappingOutput = session.getLastAssistantText();
 			if (!mappingOutput) throw new Error('The mapper returned no response.');
 			proposal.mappings = parseMappingResponse(mappingOutput);
@@ -436,28 +483,163 @@ export class AgentReconciliationRunner implements ReconciliationRunner {
 	}
 }
 
+export class AgentMappingRunner implements MappingRunner {
+	async run(repositoryPath: string, specificationPath: string, specification: string): Promise<MappingRunResult> {
+		let session: AgentSession | undefined;
+		try {
+			({ session } = await createAgentSession({
+				cwd: repositoryPath,
+				tools: ['read', 'grep', 'find', 'ls'],
+				sessionManager: SessionManager.inMemory(repositoryPath),
+				thinkingLevel: 'low'
+			}));
+			await promptWithTimeout(session, buildMappingRegenerationPrompt(specificationPath, specification));
+			const output = session.getLastAssistantText();
+			if (!output) throw new Error('The mapper returned no response.');
+			if (!session.model) throw new Error('No inference model is configured.');
+			const stats = session.getSessionStats();
+			return {
+				mappings: parseMappingResponse(output),
+				model: { provider: session.model.provider, id: session.model.id },
+				usage: {
+					tokens: { total: stats.tokens.total, input: stats.tokens.input, output: stats.tokens.output },
+					estimatedCostUsd: stats.cost
+				}
+			};
+		} finally {
+			session?.dispose();
+		}
+	}
+}
+
 export class ReconciliationService {
 	private readonly active = new Map<string, ActiveProposal>();
 	private readonly pending = new Set<string>();
+	private readonly mappingRuns = new Set<string>();
 	private generation = 0;
 	private readonly runner: ReconciliationRunner;
 	private readonly temporaryParent: string;
 	private readonly gitExecutable: string;
 	private readonly highlighter: ProposalHighlighter;
 	private readonly approvalHooks: ApprovalTransactionHooks;
+	private readonly mappingRunner: MappingRunner;
 
 	constructor(
 		runner: ReconciliationRunner = new AgentReconciliationRunner(),
 		temporaryParent = tmpdir(),
 		gitExecutable = 'git',
 		highlighter: ProposalHighlighter = new HighlightingService(),
-		approvalHooks: ApprovalTransactionHooks = {}
+		approvalHooks: ApprovalTransactionHooks = {},
+		mappingRunner: MappingRunner = new AgentMappingRunner()
 	) {
 		this.runner = runner;
 		this.temporaryParent = temporaryParent;
 		this.gitExecutable = gitExecutable;
 		this.highlighter = highlighter;
 		this.approvalHooks = approvalHooks;
+		this.mappingRunner = mappingRunner;
+	}
+
+	async regenerateMappings(
+		repositoryPath: string,
+		specDirectory: string,
+		specificationPath: string
+	): Promise<RegenerateMappingsResult> {
+		if (this.hasActiveSynchronization(repositoryPath) || this.mappingRuns.has(repositoryPath)) {
+			throw new Error('Finish or reject the current synchronization before regenerating mappings.');
+		}
+		const generation = this.generation;
+		this.mappingRuns.add(repositoryPath);
+		try {
+			const normalizedPath = normalizePath(specificationPath);
+			if (normalizedPath !== specificationPath || !normalizedPath.startsWith(`${specDirectory}/`) || !normalizedPath.endsWith('.hz')) {
+				throw new Error('Mappings can be regenerated only for a configured specification file.');
+			}
+			const specification = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(repositoryPath, specificationPath))
+			);
+			const specificationHash = hashGeneratedText(specification);
+			const sourceHashes = await this.captureMappingSourceHashes(repositoryPath, specDirectory);
+			const generated = await this.mappingRunner.run(repositoryPath, specificationPath, specification);
+			if (generation !== this.generation || this.hasActiveSynchronization(repositoryPath)) {
+				throw new Error('Mapping regeneration was cancelled. No mappings were changed.');
+			}
+			const currentSpecification = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(repositoryPath, specificationPath))
+			);
+			if (hashGeneratedText(currentSpecification) !== specificationHash) {
+				throw new Error('The specification changed while mappings were being regenerated. No mappings were changed.');
+			}
+			await this.assertMappingSourcesUnchanged(repositoryPath, sourceHashes, generated.mappings);
+			const result = await this.validateAndGroupMappings(
+				repositoryPath,
+				specDirectory,
+				generated.mappings,
+				new Set([specificationPath])
+			);
+			if (result.warnings.length > 0) {
+				throw new Error(`${result.warnings[0]} Existing mappings were preserved.`);
+			}
+			const specificationLines = currentSpecification.replace(/\r\n?/g, '\n').split('\n');
+			const regeneratedMappings = result.mappings.get(specificationPath) ?? [];
+			if (regeneratedMappings.some(({ mappings }) => mappings.some(({ specification }) =>
+				specification.from.line !== specification.to.line ||
+				!specificationLines[specification.from.line - 1]?.trim()
+			))) {
+				throw new Error('The mapper returned a coarse or blank-line specification range. Existing mappings were preserved.');
+			}
+			const existing = await loadGeneratedMetadata(repositoryPath, specificationPath);
+			const marks = existing.highlighting.status === 'current' ? existing.highlighting.marks : undefined;
+			const metadata = await persistGeneratedArtifact(
+				repositoryPath,
+				specificationPath,
+				regeneratedMappings,
+				marks,
+				specificationHash
+			);
+			return { metadata, model: generated.model, usage: generated.usage };
+		} finally {
+			this.mappingRuns.delete(repositoryPath);
+		}
+	}
+
+	hasActiveSynchronization(repositoryPath: string): boolean {
+		return this.pending.size > 0 || [...this.active.values()].some((proposal) => proposal.repositoryPath === repositoryPath);
+	}
+
+	private async captureMappingSourceHashes(repositoryPath: string, specDirectory: string): Promise<Map<string, string>> {
+		const paths = (await this.git(repositoryPath, ['ls-files', '-co', '--exclude-standard', '-z']))
+			.split('\0')
+			.filter((path) => path && path !== CONFIG_PATH && path !== specDirectory &&
+				!path.startsWith(`${specDirectory}/`) && path !== GENERATED_DIRECTORY &&
+				!path.startsWith(`${GENERATED_DIRECTORY}/`));
+		const hashes = new Map<string, string>();
+		for (const path of paths) {
+			const target = resolveInside(repositoryPath, path);
+			const info = await lstat(target);
+			if (info.isFile() && !info.isSymbolicLink()) hashes.set(path, sha256(await readFile(target)));
+		}
+		return hashes;
+	}
+
+	private async assertMappingSourcesUnchanged(
+		repositoryPath: string,
+		sourceHashes: Map<string, string>,
+		mappings: ProposedSourceMapping[]
+	): Promise<void> {
+		for (const path of new Set(mappings.map((mapping) => mapping.sourcePath))) {
+			const expected = sourceHashes.get(path);
+			try {
+				const target = resolveInside(repositoryPath, path);
+				const info = await lstat(target);
+				if (expected === undefined || !info.isFile() || info.isSymbolicLink() || sha256(await readFile(target)) !== expected) {
+					throw new Error(`${path} changed while mappings were being regenerated. No mappings were changed.`);
+				}
+			} catch (error) {
+				if (error instanceof Error && error.message.endsWith('No mappings were changed.')) throw error;
+				throw new Error(`${path} changed while mappings were being regenerated. No mappings were changed.`);
+			}
+		}
 	}
 
 	async createProposal(
@@ -466,6 +648,9 @@ export class ReconciliationService {
 		specDirectory: string,
 		changes: SpecificationChange[]
 	): Promise<ReconciliationProposal> {
+		if (this.mappingRuns.has(repositoryPath)) {
+			throw new Error('Wait for mapping regeneration to finish before starting synchronization.');
+		}
 		await this.rejectAll();
 		const generation = this.generation;
 		const root = await mkdtemp(join(this.temporaryParent, 'huzzah-proposal-'));
@@ -996,7 +1181,8 @@ export class ReconciliationService {
 		await this.materializeChangedSpecifications(repositoryPath, head, baselinePath, workspacePath, changes);
 		const specifications = await Promise.all(changes.map(async (change) => ({
 			change,
-			diff: await this.specificationDiff(repositoryPath, head, workspacePath, change)
+			diff: await this.specificationDiff(repositoryPath, head, workspacePath, change),
+			content: change.kind === 'deleted' ? null : await readFile(resolveInside(workspacePath, change.path), 'utf8')
 		})));
 		const finishedHead = (await this.git(repositoryPath, ['rev-parse', '--verify', 'HEAD'])).trim();
 		if (finishedHead !== head) throw new Error('HEAD changed while synchronization was starting.');

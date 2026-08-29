@@ -7,12 +7,16 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 
 import {
+	buildMappingPrompt,
+	buildMappingRegenerationPrompt,
 	buildReconciliationPrompt,
 	parseReconciliationResponse,
 	ReconciliationService,
 	type ReconciliationRunResult,
 	type ReconciliationRunner,
-	type ReconciliationSnapshot
+	type ReconciliationSnapshot,
+	type MappingRunResult,
+	type MappingRunner
 } from '../src/main/reconciliation-service.ts';
 import { GitService } from '../src/main/git-service.ts';
 import { generatedArtifactPath, loadGeneratedMetadata, persistGeneratedArtifact } from '../src/main/generated-metadata.ts';
@@ -44,6 +48,20 @@ class StubRunner implements ReconciliationRunner {
 		this.workspacePath = workspacePath;
 		this.snapshot = snapshot;
 		if (this.result instanceof Error) throw this.result;
+		return structuredClone(this.result);
+	}
+}
+
+class StubMappingRunner implements MappingRunner {
+	private readonly result: MappingRunResult | Error | (() => Promise<MappingRunResult>);
+
+	constructor(result: MappingRunResult | Error | (() => Promise<MappingRunResult>)) {
+		this.result = result;
+	}
+
+	async run(): Promise<MappingRunResult> {
+		if (this.result instanceof Error) throw this.result;
+		if (typeof this.result === 'function') return this.result();
 		return structuredClone(this.result);
 	}
 }
@@ -128,11 +146,18 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 		assert.equal(runner.snapshot?.head, fixture.head);
 		assert.equal(runner.snapshot?.config.content, '{"spec_directory":"hz"}\n');
 		assert.ok(runner.snapshot?.specifications[0].diff.includes('updated value'));
+		assert.equal(runner.snapshot?.specifications[0].content, 'Return the updated value.\n');
 		const prompt = buildReconciliationPrompt(runner.snapshot!);
 		assert.match(prompt, /read, grep, find, and ls/);
 		assert.match(prompt, /current working tree is the implementation baseline/);
 		assert.doesNotMatch(prompt, /"mappings"/);
 		assert.match(prompt, /Deleting an implementation file is appropriate only when/);
+		const mappingPrompt = buildMappingPrompt(runner.snapshot!, readyResult());
+		assert.ok(mappingPrompt.includes('"content": "Return the updated value.\\n"'));
+		assert.ok(mappingPrompt.includes('"content": "export const value = \'manual-and-synced\';\\n"'));
+		assert.match(mappingPrompt, /including leading blank lines/);
+		assert.match(mappingPrompt, /smallest source range or ranges directly responsible/);
+		assert.match(mappingPrompt, /may map to multiple source ranges and multiple source files/);
 		assert.ok(runner.snapshot?.fileHashes['src/keep.ts']);
 		const [proposalDirectory] = await readdir(fixture.proposals);
 		assert.equal((await readdir(join(fixture.proposals, proposalDirectory, 'baseline'))).includes('unrelated.txt'), false);
@@ -594,4 +619,183 @@ test('parses the structured response without fixture-specific contracts', () => 
 	assert.equal(parseReconciliationResponse(`Proposal follows:\n${json}\nEnd of proposal.`).operations.length, 4);
 	assert.throws(() => parseReconciliationResponse('{"summary":"missing fields"}'), /invalid proposal/);
 	assert.throws(() => parseReconciliationResponse('I could not create a proposal.'), /malformed JSON/);
+});
+
+test('builds an authoritative mapping prompt with exact line numbering and precise range rules', () => {
+	const snapshot: ReconciliationSnapshot = {
+		repositoryPath: '/repository',
+		repositoryIdentity: { worktree: '/repository', gitDirectory: '/repository/.git' },
+		head: 'head',
+		config: {
+			path: '.huzzah/config.json',
+			content: '{"spec_directory":"hz"}\n',
+			hash: 'hash',
+			specDirectory: 'hz'
+		},
+		specifications: [{
+			change: { kind: 'modified', path: 'hz/main.hz' },
+			diff: 'diff',
+			content: '\n\nfizz buzz(n)\n  loop n\n    mod 3 ? fizz\n'
+		}],
+		fileHashes: {}
+	};
+	const proposal = readyResult();
+	proposal.operations = [{
+		kind: 'modify',
+		path: 'src/main.ts',
+		content: 'export function fizzBuzz() {\n  const divBy3 = true;\n}\n'
+	}];
+
+	const prompt = buildMappingPrompt(snapshot, proposal);
+	assert.match(prompt, /"content": "\\n\\nfizz buzz\(n\)\\n  loop n\\n    mod 3 \? fizz\\n"/);
+	assert.match(prompt, /"path": "src\/main.ts"/);
+	assert.match(prompt, /"kind": "modify"/);
+	assert.match(prompt, /Count specification lines from the complete content below/);
+	assert.match(prompt, /separate entry for each source file/);
+	assert.match(prompt, /Do not map an entire function, class, or module/);
+});
+
+test('builds full-file regeneration prompts with the precise mapping contract', () => {
+	const prompt = buildMappingRegenerationPrompt('hz/main.hz', '\nrule one\nrule two\n');
+	assert.match(prompt, /"content": "\\nrule one\\nrule two\\n"/);
+	assert.match(prompt, /Cover every non-empty line of the specification/);
+	assert.match(prompt, /separate entry for each source file/);
+	assert.match(prompt, /smallest source range or ranges directly responsible/);
+	assert.match(prompt, /Do not map an entire function, class, or module/);
+});
+
+test('regenerates complete mappings while preserving current highlighting', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const specificationPath = 'hz/change.hz';
+		const specification = await readFile(join(fixture.repository, specificationPath), 'utf8');
+		const originalMapping = {
+			specification: { from: { line: 1, column: 0 }, to: { line: 1, column: specification.trimEnd().length } },
+			source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+		};
+		await persistGeneratedArtifact(fixture.repository, specificationPath, [{
+			path: 'src/rename.ts',
+			mappings: [originalMapping]
+		}], [{ from: 0, to: specification.trimEnd().length, category: 'action', text: specification.trimEnd() }]);
+		const mappingRunner = new StubMappingRunner({
+			mappings: [{
+				specificationPath,
+				sourcePath: 'src/keep.ts',
+				specification: { from: { line: 1, column: 0 }, to: { line: 1, column: 0 } },
+				source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+			}],
+			model,
+			usage
+		});
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()), fixture.proposals, 'git', highlighter, {}, mappingRunner
+		);
+
+		const result = await service.regenerateMappings(fixture.repository, 'hz', specificationPath);
+
+		assert.equal(result.metadata.highlighting.status, 'current');
+		assert.deepEqual(result.metadata.sourceMaps.map((entry) => entry.path), ['src/keep.ts']);
+		assert.equal(result.metadata.sourceMaps[0]?.status, 'current');
+		assert.equal(result.metadata.sourceMaps[0]?.mappings?.[0]?.specification.to.column, specification.trimEnd().length);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('preserves the generated artifact when regenerated mappings are incomplete', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const specificationPath = 'hz/change.hz';
+		const specification = 'First behavior.\nSecond behavior.\n';
+		await writeFile(join(fixture.repository, specificationPath), specification);
+		await persistGeneratedArtifact(fixture.repository, specificationPath, [{
+			path: 'src/keep.ts',
+			mappings: [1, 2].map((line) => ({
+				specification: { from: { line, column: 0 }, to: { line, column: specification.split('\n')[line - 1]!.length } },
+				source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+			}))
+		}]);
+		const artifactPath = join(fixture.repository, generatedArtifactPath(specificationPath));
+		const artifactBefore = await readFile(artifactPath, 'utf8');
+		const mappingRunner = new StubMappingRunner({
+			mappings: [{
+				specificationPath,
+				sourcePath: 'src/keep.ts',
+				specification: { from: { line: 1, column: 0 }, to: { line: 1, column: 0 } },
+				source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+			}],
+			model,
+			usage
+		});
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()), fixture.proposals, 'git', highlighter, {}, mappingRunner
+		);
+
+		await assert.rejects(
+			service.regenerateMappings(fixture.repository, 'hz', specificationPath),
+			/unmapped.*line.*2.*Existing mappings were preserved/
+		);
+		assert.equal(await readFile(artifactPath, 'utf8'), artifactBefore);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('preserves the generated artifact when the specification changes during regeneration', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const specificationPath = 'hz/change.hz';
+		await persistGeneratedArtifact(fixture.repository, specificationPath, []);
+		const artifactPath = join(fixture.repository, generatedArtifactPath(specificationPath));
+		const artifactBefore = await readFile(artifactPath, 'utf8');
+		const mappingRunner = new StubMappingRunner(async () => {
+			await writeFile(join(fixture.repository, specificationPath), 'Changed during mapping.\n');
+			return { mappings: [], model, usage };
+		});
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()), fixture.proposals, 'git', highlighter, {}, mappingRunner
+		);
+
+		await assert.rejects(
+			service.regenerateMappings(fixture.repository, 'hz', specificationPath),
+			/specification changed.*No mappings were changed/
+		);
+		assert.equal(await readFile(artifactPath, 'utf8'), artifactBefore);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('preserves the generated artifact when a mapped source changes during regeneration', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const specificationPath = 'hz/change.hz';
+		await persistGeneratedArtifact(fixture.repository, specificationPath, []);
+		const artifactPath = join(fixture.repository, generatedArtifactPath(specificationPath));
+		const artifactBefore = await readFile(artifactPath, 'utf8');
+		const mappingRunner = new StubMappingRunner(async () => {
+			await writeFile(join(fixture.repository, 'src/keep.ts'), 'changed during mapping\n');
+			return {
+				mappings: [{
+					specificationPath,
+					sourcePath: 'src/keep.ts',
+					specification: { from: { line: 1, column: 0 }, to: { line: 1, column: 0 } },
+					source: [{ from: { line: 1, column: 0 }, to: { line: 1, column: 0 } }]
+				}],
+				model,
+				usage
+			};
+		});
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()), fixture.proposals, 'git', highlighter, {}, mappingRunner
+		);
+
+		await assert.rejects(
+			service.regenerateMappings(fixture.repository, 'hz', specificationPath),
+			/src\/keep\.ts changed.*No mappings were changed/
+		);
+		assert.equal(await readFile(artifactPath, 'utf8'), artifactBefore);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
 });

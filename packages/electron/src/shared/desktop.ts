@@ -311,6 +311,17 @@ export type RegenerateHighlightingResult = {
   usage: InferenceUsage;
 };
 
+export type RegenerateMappingsRequest = {
+  repositoryPath: string;
+  specificationPath: string;
+};
+
+export type RegenerateMappingsResult = {
+  metadata: GeneratedMetadataState;
+  model: InferenceModel;
+  usage: InferenceUsage;
+};
+
 export type StartSynchronizationRequest = {
   repositoryPath: string;
 };
@@ -372,6 +383,9 @@ export type DesktopApi = Readonly<{
   regenerateHighlighting: (
     request: RegenerateHighlightingRequest,
   ) => Promise<RegenerateHighlightingResult>;
+  regenerateMappings: (
+    request: RegenerateMappingsRequest,
+  ) => Promise<RegenerateMappingsResult>;
   onProjectStateChange: (
     listener: (state: HuzzahProjectState) => void,
   ) => () => void;

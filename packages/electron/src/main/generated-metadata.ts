@@ -205,7 +205,8 @@ export async function persistGeneratedArtifact(
 	repositoryRoot: string,
 	specificationPath: string,
 	sourceMaps: Array<{ path: string; mappings: SourceMapping[] }>,
-	marks?: HighlightMark[]
+	marks?: HighlightMark[],
+	expectedSpecificationHash?: string
 ): Promise<GeneratedMetadataState> {
 	const artifactPath = generatedArtifactPath(specificationPath);
 	const specification = await readRepositoryText(repositoryRoot, specificationPath);
@@ -214,6 +215,9 @@ export async function persistGeneratedArtifact(
 		throw new Error('Generated highlighting does not match the current specification.');
 	}
 	const specificationHash = hashGeneratedText(specification.text);
+	if (expectedSpecificationHash !== undefined && specificationHash !== expectedSpecificationHash) {
+		throw new Error('The specification changed before generated metadata could be written.');
+	}
 	const seen = new Set<string>();
 	const validated = [] as GeneratedArtifact['sourceMaps'];
 	for (const entry of sourceMaps) {
