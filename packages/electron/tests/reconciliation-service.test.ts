@@ -176,6 +176,36 @@ test('builds a working-tree-relative proposal without copying unrelated files', 
 	}
 });
 
+test('restores and applies a pending proposal after the service restarts', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		const firstService = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', highlighter);
+		const proposal = await firstService.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+
+		const restartedService = new ReconciliationService(
+			new StubRunner(new Error('A restored review must not run reconciliation again.')),
+			fixture.proposals,
+			'git',
+			highlighter
+		);
+		const restored = await restartedService.getActiveProposal(fixture.repository);
+		assert.equal(restored?.status, 'ready');
+		assert.equal(restored?.status === 'ready' ? restored.id : undefined, proposal.id);
+
+		const result = await restartedService.approve(fixture.repository, proposal.id, 'apply');
+		assert.deepEqual(result, { status: 'applied' });
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");
+		assert.deepEqual(await readdir(fixture.proposals), []);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
 test('keeps an otherwise valid proposal reviewable when source mapping coverage is incomplete', async () => {
 	const fixture = await repositoryFixture();
 	try {

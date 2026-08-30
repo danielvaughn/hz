@@ -53,6 +53,8 @@ const desktop: DesktopApi = Object.freeze({
   initializeProject: () => ipcRenderer.invoke("project:initialize"),
   refreshProjectState: () => ipcRenderer.invoke("project:refresh"),
   getSyncSummary: () => ipcRenderer.invoke("project:get-sync-summary"),
+  getActiveSynchronization: () =>
+    ipcRenderer.invoke("project:get-active-synchronization"),
   startSynchronization: (request) =>
     ipcRenderer.invoke("project:start-synchronization", request),
   approveSynchronization: (request) =>

@@ -140,7 +140,7 @@ const settingsService = new SettingsService(
 const highlightingService = new HighlightingService(settingsService.getAgentSessionSettings);
 const reconciliationService = new ReconciliationService(
 	new AgentReconciliationRunner(settingsService.getAgentSessionSettings),
-	undefined,
+	join(app.getPath('userData'), 'reconciliation'),
 	undefined,
 	highlightingService,
 	undefined,
@@ -252,8 +252,8 @@ function registerDesktopIpc(): void {
 	});
 	ipcMain.handle('repository:get-state', async () => {
 		const state = await repositoryService.getState();
-		if (state.status === 'ready') projectService.open(state.repository.path);
-		else projectService.close();
+		if (state.status === 'ready') await projectService.open(state.repository.path);
+		else await projectService.close();
 		updateCloseRepositoryMenu();
 		return state;
 	});
@@ -268,13 +268,13 @@ function registerDesktopIpc(): void {
 		if (selection.canceled || !selection.filePaths[0]) return null;
 		const repository = await repositoryService.open(selection.filePaths[0]);
 		await repositoryService.saveRecent(repository.path);
-		projectService.open(repository.path);
+		await projectService.open(repository.path);
 		updateCloseRepositoryMenu();
 		return { status: 'ready', repository };
 	});
-	ipcMain.handle('repository:close', () => {
+	ipcMain.handle('repository:close', async () => {
 		repositoryService.close();
-		projectService.close();
+		await projectService.close();
 		updateCloseRepositoryMenu();
 	});
 	ipcMain.handle('repository:read-file', (_event, path: unknown) => {
@@ -368,6 +368,7 @@ function registerDesktopIpc(): void {
 	ipcMain.handle('project:initialize', () => projectService.initialize());
 	ipcMain.handle('project:refresh', () => projectService.refresh());
 	ipcMain.handle('project:get-sync-summary', () => projectService.getSyncSummary());
+	ipcMain.handle('project:get-active-synchronization', () => projectService.getActiveSynchronization());
 	ipcMain.handle('project:start-synchronization', (_event, request: unknown) => {
 		if (!repositoryService.root || !isStartSynchronizationRequest(request) ||
 			request.repositoryPath !== repositoryService.root) {
@@ -467,6 +468,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
 	repositoryService.close();
-	projectService.close();
+	projectService.suspend();
 	if (process.platform !== 'darwin') app.quit();
 });

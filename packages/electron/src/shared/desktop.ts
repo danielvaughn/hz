@@ -413,6 +413,7 @@ export type DesktopApi = Readonly<{
   initializeProject: () => Promise<HuzzahProjectState>;
   refreshProjectState: () => Promise<HuzzahProjectState>;
   getSyncSummary: () => Promise<SyncSummary>;
+  getActiveSynchronization: () => Promise<ReviewProposal | null>;
   startSynchronization: (
     request: StartSynchronizationRequest,
   ) => Promise<ReviewProposal>;

@@ -11,6 +11,7 @@
 		RepositoryChange,
 		RepositoryState,
 		RepositoryTreeNode,
+		ProposalFileOperation,
 		ReviewProposal,
 		SourceRange
 	} from '../../shared/desktop';
@@ -83,6 +84,8 @@
 	let initializingProject = $state(false);
 	let loadingReview = $state(false);
 	let reviewProposal = $state<ReviewProposal | null>(null);
+	let selectedReviewFile = $state<ProposalFileOperation | null>(null);
+	let sourcePathBeforeReview = $state<string | null>(null);
 	let proposalHighlights = $state(new Map<string, HighlightMark[]>());
 	let highlightingProgress = $state(0);
 	let synchronizationProgress = $state(0);
@@ -240,6 +243,15 @@
 		});
 	}
 
+	function firstFilePath(nodes: RepositoryTreeNode[]): string | null {
+		for (const node of nodes) {
+			if (node.type === 'file') return node.path;
+			const child = firstFilePath(node.children ?? []);
+			if (child) return child;
+		}
+		return null;
+	}
+
 	function paneAcceptsPath(paneIndex: number, path: string): boolean {
 		return paneIndex === 0 ? path.toLowerCase().endsWith('.hz') : !path.toLowerCase().endsWith('.hz');
 	}
@@ -362,9 +374,16 @@
 
 	async function loadProjectState(repositoryPath: string): Promise<void> {
 		try {
-			const state = await window.desktop.getProjectState();
+			const [state, activeReview] = await Promise.all([
+				window.desktop.getProjectState(),
+				window.desktop.getActiveSynchronization()
+			]);
 			if (state?.repositoryPath === repositoryPath && repository?.path === repositoryPath) {
 				projectState = state;
+				if (activeReview) {
+					reviewProposal = activeReview;
+					showProposalHighlights(activeReview);
+				}
 				void refreshOpenMetadata();
 			}
 		} catch (error) {
@@ -532,6 +551,8 @@
 			projectActionError = 'Save or resolve all open file changes before reviewing synchronization.';
 			return;
 		}
+		sourcePathBeforeReview = editorPanes[1].activePath;
+		selectedReviewFile = null;
 		loadingReview = true;
 		projectActionError = '';
 		const repositoryPath = repository.path;
@@ -559,12 +580,16 @@
 		if (!repository || !proposal || proposal.status === 'error') {
 			clearProposalHighlights();
 			reviewProposal = null;
+			selectedReviewFile = null;
+			sourcePathBeforeReview = null;
 			return;
 		}
 		try {
 			await window.desktop.rejectSynchronization({ repositoryPath: repository.path, proposalId: proposal.id });
 			clearProposalHighlights();
 			reviewProposal = null;
+			selectedReviewFile = null;
+			sourcePathBeforeReview = null;
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		}
@@ -575,6 +600,8 @@
 		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
 		loadingReview = true;
 		projectActionError = '';
+		const reviewedFile = selectedReviewFile;
+		const previousSourcePath = sourcePathBeforeReview;
 		try {
 			const result = await window.desktop.approveSynchronization({
 				repositoryPath: repository.path,
@@ -585,15 +612,74 @@
 			});
 			if (result.status === 'stale') reviewProposal = result;
 			else {
+				await restoreSourceEditorAfterReview(proposal, reviewedFile, previousSourcePath);
 				await refreshOpenMetadata();
 				clearProposalHighlights();
 				reviewProposal = null;
+				selectedReviewFile = null;
+				sourcePathBeforeReview = null;
 			}
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
 			loadingReview = false;
 		}
+	}
+
+	async function restoreSourceEditorAfterReview(
+		proposal: Extract<ReviewProposal, { status: 'ready' }>,
+		reviewedFile: ProposalFileOperation | null,
+		previousSourcePath: string | null
+	): Promise<void> {
+		const pane = editorPanes[1];
+		const removedPaths = new Set(proposal.operations.flatMap((operation) => [
+			...(operation.kind === 'delete' ? [operation.path] : []),
+			...(operation.oldPath && operation.oldPath !== operation.path ? [operation.oldPath] : [])
+		]));
+		pane.tabs = pane.tabs.filter((tab) => !removedPaths.has(tab.path));
+
+		const availableOperations = proposal.operations.filter((operation) =>
+			operation.kind !== 'delete' && paneAcceptsPath(1, operation.path)
+		);
+		const repositorySourcePath = firstFilePath(sourceTree(repository?.tree ?? []));
+		const preferredPath = reviewedFile?.kind !== 'delete' && reviewedFile && paneAcceptsPath(1, reviewedFile.path)
+			? reviewedFile.path
+			: previousSourcePath && !removedPaths.has(previousSourcePath)
+				? previousSourcePath
+				: availableOperations.find((operation) => !operation.generatedMetadata)?.path ??
+					availableOperations[0]?.path ?? repositorySourcePath;
+		const changedPaths = new Set(availableOperations.map((operation) => operation.path));
+		const pathsToLoad = new Set(pane.tabs.filter((tab) => changedPaths.has(tab.path)).map((tab) => tab.path));
+		if (preferredPath) pathsToLoad.add(preferredPath);
+
+		for (const path of pathsToLoad) {
+			if (!pane.tabs.some((tab) => tab.path === path)) {
+				pane.tabs = [...pane.tabs, { path, name: path.split('/').at(-1) ?? path, state: 'loading' }];
+			}
+			try {
+				const preview = await window.desktop.readFile(path);
+				pane.tabs = pane.tabs.map((tab) => tab.path === path ? {
+					...tab,
+					state: 'ready',
+					preview,
+					buffer: preview.kind === 'text' ? preview.content : undefined,
+					error: undefined,
+					dirty: false,
+					saving: false,
+					saveError: undefined,
+					conflict: undefined
+				} : tab);
+			} catch (error) {
+				pane.tabs = pane.tabs.map((tab) => tab.path === path ? {
+					...tab,
+					state: 'error',
+					error: errorMessage(error)
+				} : tab);
+			}
+		}
+		const activePath = preferredPath ?? pane.tabs[0]?.path ?? null;
+		editorPanes[1] = { ...pane, tabs: [...pane.tabs], activePath };
+		if (activePath) activePaneIndex = 1;
 	}
 
 	async function retryProposalHighlighting(specificationPath: string): Promise<void> {
@@ -1167,7 +1253,7 @@
 								</div>
 							</section>
 						{:else if editorIndex === 1 && reviewProposal}
-							<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} />
+							<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(mode, message, description) => void approveReview(mode, message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} onSelectFile={(file) => selectedReviewFile = file} />
 						{:else}
 						{#if editorIndex === 0 || rightNavigatorVisible}
 							<aside class="sidebar">

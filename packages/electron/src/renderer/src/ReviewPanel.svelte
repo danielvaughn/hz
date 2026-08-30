@@ -12,13 +12,14 @@
 		| { type: 'file'; name: string; path: string; file: ProposalFileOperation };
 	type VisibleReviewTreeNode = ReviewTreeNode & { depth: number };
 
-	let { proposal, loading = false, onReject, onApprove, onRetry, onRetryHighlighting }: {
+	let { proposal, loading = false, onReject, onApprove, onRetry, onRetryHighlighting, onSelectFile }: {
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
 		onApprove: (mode: ApprovalMode, commitMessage: string, commitDescription: string) => void;
 		onRetry: () => void;
 		onRetryHighlighting: (specificationPath: string) => void;
+		onSelectFile: (file: ProposalFileOperation) => void;
 	} = $props();
 
 	let selectedId = $state('');
@@ -42,7 +43,9 @@
 	$effect(() => {
 		if (!readyProposal || readyProposal.id === initializedProposalId) return;
 		initializedProposalId = readyProposal.id;
-		selectedId = sourceFiles[0]?.id ?? readyProposal.operations[0]?.id ?? '';
+		const initialFile = sourceFiles[0] ?? readyProposal.operations[0];
+		selectedId = initialFile?.id ?? '';
+		if (initialFile) onSelectFile(initialFile);
 		commitMessage = readyProposal.commitMessage;
 		commitDescription = readyProposal.commitDescription;
 		expandedReviewPaths = new Set(collectReviewDirectories(buildReviewTree(readyProposal.operations)));
@@ -103,6 +106,11 @@
 		if (next.has(path)) next.delete(path);
 		else next.add(path);
 		expandedReviewPaths = next;
+	}
+
+	function selectReviewFile(file: ProposalFileOperation): void {
+		selectedId = file.id;
+		onSelectFile(file);
 	}
 
 	function beginReviewTreeResize(event: PointerEvent): void {
@@ -172,7 +180,7 @@
 							class:active={node.type === 'file' && selected?.id === node.file.id}
 							class="review-tree-row"
 							style={`--tree-depth: ${node.depth}`}
-							onclick={() => node.type === 'directory' ? toggleReviewDirectory(node.path) : selectedId = node.file.id}
+							onclick={() => node.type === 'directory' ? toggleReviewDirectory(node.path) : selectReviewFile(node.file)}
 						>
 							{#if node.type === 'directory'}<ChevronRight class={`review-tree-chevron${expandedReviewPaths.has(node.path) ? ' expanded' : ''}`} size={11} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="review-tree-indent"></span><FileIcon class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{/if}
 							<strong>{node.name}</strong>{#if node.type === 'file'}<small class={`operation-kind ${node.file.kind}`}>{node.file.kind.toUpperCase()}</small>{/if}

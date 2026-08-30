@@ -41,8 +41,12 @@ export class ProjectService {
     private readonly reconciliation = new ReconciliationService(),
   ) {}
 
-  open(repositoryPath: string): void {
-    this.close();
+  async open(repositoryPath: string): Promise<void> {
+    if (this.repositoryPath && this.repositoryPath !== repositoryPath) {
+      await this.close();
+    } else {
+      this.reset();
+    }
     this.repositoryPath = repositoryPath;
     this.state = {
       repositoryPath,
@@ -53,13 +57,21 @@ export class ProjectService {
     void this.refresh();
   }
 
-  close(): void {
+  async close(): Promise<void> {
+    this.reset();
+    await this.reconciliation.rejectAll();
+  }
+
+  suspend(): void {
+    this.reset();
+  }
+
+  private reset(): void {
     this.generation += 1;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     this.repositoryPath = null;
     this.state = null;
-    void this.reconciliation.rejectAll();
   }
 
   getState(): HuzzahProjectState | null {
@@ -158,6 +170,10 @@ export class ProjectService {
         retryable: true,
       };
     }
+  }
+
+  getActiveSynchronization(): Promise<ReviewProposal | null> {
+    return this.reconciliation.getActiveProposal(this.requireRepository());
   }
 
   rejectSynchronization(proposalId: string): Promise<void> {

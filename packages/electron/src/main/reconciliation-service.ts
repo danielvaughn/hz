@@ -37,6 +37,7 @@ import type {
 	ProposedSourceMapping,
 	RegenerateMappingsResult,
 	ReconciliationProposal,
+	ReviewProposal,
 	SourceMapping,
 	SpecificationChange
 } from '../shared/desktop';
@@ -56,6 +57,8 @@ const CONFIG_PATH = '.huzzah/config.json';
 const GENERATED_DIRECTORY = '.huzzah/generated';
 const MAX_MODEL_RESPONSE_BYTES = 8 * 1024 * 1024;
 const RECONCILIATION_TIMEOUT_MS = 90_000;
+const PROPOSAL_DIRECTORY_PREFIX = 'huzzah-proposal-';
+const PROPOSAL_MANIFEST = 'proposal.json';
 
 type CommandFailure = Error & { code?: number | string; stdout?: string; stderr?: string };
 
@@ -125,6 +128,14 @@ type ActiveProposal = {
 	proposal: ReconciliationProposal;
 	rollbackOriginals?: Map<string, { exists: boolean; mode?: number }>;
 	transactionTemps?: Set<string>;
+};
+
+type PersistedProposal = {
+	version: 1;
+	repositoryPath: string;
+	head: string;
+	snapshot: ReconciliationSnapshot;
+	proposal: ReconciliationProposal;
 };
 
 export type ApprovalTransactionHooks = {
@@ -670,7 +681,8 @@ export class ReconciliationService {
 		}
 		await this.rejectAll();
 		const generation = this.generation;
-		const root = await mkdtemp(join(this.temporaryParent, 'huzzah-proposal-'));
+		await mkdir(this.temporaryParent, { recursive: true });
+		const root = await mkdtemp(join(this.temporaryParent, PROPOSAL_DIRECTORY_PREFIX));
 		this.pending.add(root);
 		const baselinePath = join(root, 'baseline');
 		const workspacePath = join(root, 'workspace');
@@ -736,7 +748,9 @@ export class ReconciliationService {
 			};
 			await this.captureRelevantHashes(repositoryPath, snapshot, proposal);
 			this.pending.delete(root);
-			this.active.set(id, { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal });
+			const active = { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal };
+			await this.persistProposal(active);
+			this.active.set(id, active);
 			return proposal;
 		} catch (error) {
 			this.pending.delete(root);
@@ -1157,7 +1171,16 @@ export class ReconciliationService {
 				usage: generated.usage
 			}) : result)
 		};
+		await this.persistProposal(active);
 		return active.proposal;
+	}
+
+	async getActiveProposal(repositoryPath: string): Promise<ReviewProposal | null> {
+		let active = [...this.active.values()].find((candidate) => candidate.repositoryPath === repositoryPath);
+		if (!active) active = await this.restoreProposal(repositoryPath);
+		if (!active) return null;
+		const reasons = await this.stalenessReasons(active, this.relevantPaths(active, this.synchronizedPaths(active)));
+		return reasons.length > 0 ? this.staleResult(active, reasons) : active.proposal;
 	}
 
 	async rejectAll(): Promise<void> {
@@ -1166,10 +1189,68 @@ export class ReconciliationService {
 		const pending = [...this.pending];
 		this.active.clear();
 		this.pending.clear();
+		let persisted: string[] = [];
+		try {
+			persisted = (await readdir(this.temporaryParent, { withFileTypes: true }))
+				.filter((entry) => entry.isDirectory() && entry.name.startsWith(PROPOSAL_DIRECTORY_PREFIX))
+				.map((entry) => join(this.temporaryParent, entry.name));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+		}
 		await Promise.all([
 			...proposals.map((proposal) => rm(proposal.root, { recursive: true, force: true })),
-			...pending.map((root) => rm(root, { recursive: true, force: true }))
+			...pending.map((root) => rm(root, { recursive: true, force: true })),
+			...persisted.map((root) => rm(root, { recursive: true, force: true }))
 		]);
+	}
+
+	private async persistProposal(active: ActiveProposal): Promise<void> {
+		const manifest: PersistedProposal = {
+			version: 1,
+			repositoryPath: active.repositoryPath,
+			head: active.head,
+			snapshot: active.snapshot,
+			proposal: active.proposal
+		};
+		const target = join(active.root, PROPOSAL_MANIFEST);
+		const temporary = join(active.root, `${PROPOSAL_MANIFEST}.tmp`);
+		await writeFile(temporary, `${JSON.stringify(manifest)}\n`, 'utf8');
+		await rename(temporary, target);
+	}
+
+	private async restoreProposal(repositoryPath: string): Promise<ActiveProposal | undefined> {
+		let directories: string[];
+		try {
+			directories = (await readdir(this.temporaryParent, { withFileTypes: true }))
+				.filter((entry) => entry.isDirectory() && entry.name.startsWith(PROPOSAL_DIRECTORY_PREFIX))
+				.map((entry) => join(this.temporaryParent, entry.name));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+			throw error;
+		}
+		for (const root of directories) {
+			try {
+				const value: unknown = JSON.parse(await readFile(join(root, PROPOSAL_MANIFEST), 'utf8'));
+				if (!isRecord(value) || value.version !== 1 || value.repositoryPath !== repositoryPath ||
+					typeof value.head !== 'string' || !isRecord(value.snapshot) || !isRecord(value.proposal) ||
+					value.proposal.status !== 'ready' || typeof value.proposal.id !== 'string') continue;
+				const active: ActiveProposal = {
+					repositoryPath,
+					root,
+					head: value.head,
+					baselinePath: join(root, 'baseline'),
+					workspacePath: join(root, 'workspace'),
+					reviewBasePath: join(root, 'head'),
+					snapshot: value.snapshot as ReconciliationSnapshot,
+					proposal: value.proposal as ReconciliationProposal
+				};
+				this.active.set(active.proposal.id, active);
+				return active;
+			} catch {
+				// Ignore incomplete proposal directories left by an interrupted generation.
+			}
+		}
+		return undefined;
 	}
 
 	private async captureSnapshot(
