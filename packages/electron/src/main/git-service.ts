@@ -3,6 +3,8 @@ import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import type { HistoryCommit, HistoryRun, HuzzahHistory, InferenceUsage } from '../shared/desktop';
+
 const execFileAsync = promisify(execFile);
 
 export type GitFileChange =
@@ -78,6 +80,64 @@ export class GitService {
 			if (this.isUnavailable(error)) return { status: 'unavailable' };
 			return { status: 'error', message: this.errorMessage(error) };
 		}
+	}
+
+	async getHuzzahHistory(repositoryPath: string): Promise<HuzzahHistory> {
+		const output = await this.run(repositoryPath, [
+			'log',
+			'--max-count=1000',
+			'--format=%x1e%H%x1f%aI%x1f%s%x1f%B'
+		]);
+		const commits = output.split('\x1e').flatMap((record): HistoryCommit[] => {
+			if (!record) return [];
+			const fields = record.replace(/^\n/, '').split('\x1f');
+			if (fields.length !== 4) return [];
+			const [hash, committedAt, subject, body] = fields;
+			const runs = this.historyRuns(body);
+			if (!hash || !committedAt || !subject || !runs) return [];
+			return [{
+				hash,
+				shortHash: hash.slice(0, 7),
+				committedAt,
+				subject,
+				runs,
+				estimatedCostUsd: runs.reduce((total, run) => total + run.usage.estimatedCostUsd, 0)
+			}];
+		});
+		return {
+			commits,
+			estimatedCostUsd: commits.reduce((total, commit) => total + commit.estimatedCostUsd, 0)
+		};
+	}
+
+	private historyRuns(body: string): HistoryRun[] | null {
+		const paragraphs = body.trimEnd().split(/\r?\n\r?\n/);
+		const trailers = paragraphs.at(-1)?.split(/\r?\n/) ?? [];
+		if (trailers[0] !== 'HZ-Version: 1' || !trailers[1]?.startsWith('HZ-Reconciliation: ')) return null;
+		const runs: HistoryRun[] = [];
+		for (const [index, trailer] of trailers.entries()) {
+			if (index === 0) continue;
+			const match = /^HZ-(Reconciliation|Highlighting): (.+)$/.exec(trailer);
+			if (!match || (index > 1 && match[1] === 'Reconciliation')) return null;
+			const run = this.historyRun(match[1].toLowerCase() as HistoryRun['task'], match[2]);
+			if (!run) return null;
+			runs.push(run);
+		}
+		return runs;
+	}
+
+	private historyRun(task: HistoryRun['task'], value: string): HistoryRun | null {
+		const [provider, id, inputText, outputText, costText, ...extra] = value.split(',');
+		const input = Number(inputText);
+		const output = Number(outputText);
+		const estimatedCostUsd = Number(costText);
+		if (!provider || !id || extra.length > 0 || !Number.isSafeInteger(input) || input < 0 ||
+			!Number.isSafeInteger(output) || output < 0 || !Number.isFinite(estimatedCostUsd) || estimatedCostUsd < 0) return null;
+		const usage: InferenceUsage = {
+			tokens: { input, output, total: input + output },
+			estimatedCostUsd
+		};
+		return { task, model: { provider, id }, usage };
 	}
 
 	private async normalizeIndexOnlyDeletions(

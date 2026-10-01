@@ -739,6 +739,7 @@ export class ReconciliationService {
 				assumptions: generated.assumptions,
 				warnings: [...generated.warnings, ...highlightWarnings, ...mappingResult.warnings],
 				model: generated.model,
+				reconciliationUsage: generated.usage,
 				usage: this.combinedUsage(generated.usage, highlighting),
 				commitMessage: generated.commitMessage,
 				commitDescription: generated.commitDescription,
@@ -865,7 +866,8 @@ export class ReconciliationService {
 		}
 		const tree = (await this.gitWithOptions(active.repositoryPath, ['write-tree'], { env: gitEnvironment })).trim();
 		const body = commitDescription.trim();
-		const message = body ? `${subject}\n\n${body}\n` : `${subject}\n`;
+		const trailers = this.usageTrailers(active.proposal);
+		const message = `${[subject, body, trailers].filter(Boolean).join('\n\n')}\n`;
 		const messagePath = join(active.root, 'commit-message.txt');
 		await writeFile(messagePath, message, 'utf8');
 		return (await this.gitWithOptions(active.repositoryPath, ['commit-tree', tree, '-p', active.head, '-F', messagePath])).trim();
@@ -1670,6 +1672,50 @@ export class ReconciliationService {
 			},
 			estimatedCostUsd: total.estimatedCostUsd + result.usage.estimatedCostUsd
 		}) : total, structuredClone(base));
+	}
+
+	private usageTrailers(proposal: ReconciliationProposal): string {
+		const reconciliationUsage = proposal.reconciliationUsage ?? this.subtractHighlightingUsage(
+			proposal.usage,
+			proposal.highlighting
+		);
+		const lines = [
+			'HZ-Version: 1',
+			this.usageTrailer('HZ-Reconciliation', proposal.model, reconciliationUsage)
+		];
+		const highlightingByModel = new Map<string, { model: InferenceModel; usage: InferenceUsage }>();
+		for (const result of proposal.highlighting) {
+			if (!result.model || !result.usage) continue;
+			const key = `${result.model.provider}\0${result.model.id}`;
+			const current = highlightingByModel.get(key);
+			if (!current) {
+				highlightingByModel.set(key, { model: result.model, usage: structuredClone(result.usage) });
+				continue;
+			}
+			current.usage.tokens.input += result.usage.tokens.input;
+			current.usage.tokens.output += result.usage.tokens.output;
+			current.usage.tokens.total += result.usage.tokens.total;
+			current.usage.estimatedCostUsd += result.usage.estimatedCostUsd;
+		}
+		for (const { model, usage } of highlightingByModel.values()) {
+			lines.push(this.usageTrailer('HZ-Highlighting', model, usage));
+		}
+		return lines.join('\n');
+	}
+
+	private usageTrailer(key: string, model: InferenceModel, usage: InferenceUsage): string {
+		return `${key}: ${model.provider},${model.id},${usage.tokens.input},${usage.tokens.output},${usage.estimatedCostUsd}`;
+	}
+
+	private subtractHighlightingUsage(total: InferenceUsage, highlighting: ProposalHighlighting[]): InferenceUsage {
+		return highlighting.reduce((usage, result) => result.usage ? ({
+			tokens: {
+				total: Math.max(0, usage.tokens.total - result.usage.tokens.total),
+				input: Math.max(0, usage.tokens.input - result.usage.tokens.input),
+				output: Math.max(0, usage.tokens.output - result.usage.tokens.output)
+			},
+			estimatedCostUsd: Math.max(0, usage.estimatedCostUsd - result.usage.estimatedCostUsd)
+		}) : usage, structuredClone(total));
 	}
 
 	private async deriveOperation(

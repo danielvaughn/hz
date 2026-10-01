@@ -30,6 +30,12 @@ const desktop: DesktopApi = Object.freeze({
     ipcRenderer.on("app:request-settings", handler);
     return () => ipcRenderer.removeListener("app:request-settings", handler);
   },
+  onOpenHistoryRequest: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("app:request-history", handler);
+    return () => ipcRenderer.removeListener("app:request-history", handler);
+  },
+  getHistory: () => ipcRenderer.invoke("history:get"),
   getSettings: () => ipcRenderer.invoke("settings:get"),
   updateProjectSettings: (request) =>
     ipcRenderer.invoke("settings:update-project", request),

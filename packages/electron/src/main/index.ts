@@ -32,6 +32,7 @@ import {
 } from './reconciliation-service';
 import { RepositoryService } from './repository-service';
 import { SettingsService } from './settings-service';
+import { GitService } from './git-service';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 const LEGACY_SETTINGS_FILE = 'desktop-settings.json';
@@ -53,9 +54,16 @@ function requestOpenSettings(window?: BrowserWindow): void {
 	if (target && !target.isDestroyed()) target.webContents.send('app:request-settings');
 }
 
-function updateCloseRepositoryMenu(): void {
-	const item = Menu.getApplicationMenu()?.getMenuItemById('close-repository');
-	if (item) item.enabled = repositoryService.root !== null;
+function requestOpenHistory(window?: BrowserWindow): void {
+	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	if (target && !target.isDestroyed()) target.webContents.send('app:request-history');
+}
+
+function updateRepositoryMenu(): void {
+	for (const id of ['close-repository', 'history']) {
+		const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+		if (item) item.enabled = repositoryService.root !== null;
+	}
 }
 
 function createApplicationMenu(): void {
@@ -113,7 +121,30 @@ function createApplicationMenu(): void {
 			]
 		},
 		{ role: 'editMenu' },
-		{ role: 'viewMenu' },
+		{
+			label: 'View',
+			submenu: [
+				{
+					id: 'history',
+					label: 'History',
+					accelerator: 'CmdOrCtrl+Shift+H',
+					enabled: false,
+					click: (_item, window) => requestOpenHistory(
+						window instanceof BrowserWindow ? window : undefined
+					)
+				},
+				{ type: 'separator' },
+				{ role: 'reload' },
+				{ role: 'forceReload' },
+				{ role: 'toggleDevTools' },
+				{ type: 'separator' },
+				{ role: 'resetZoom' },
+				{ role: 'zoomIn' },
+				{ role: 'zoomOut' },
+				{ type: 'separator' },
+				{ role: 'togglefullscreen' }
+			]
+		},
 		{ role: 'windowMenu' }
 	];
 	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -157,6 +188,7 @@ const repositoryService = new RepositoryService(
 	emitRepositoryChange,
 	(delayMs) => projectService.scheduleRefresh(delayMs)
 );
+const gitService = new GitService();
 
 function isSaveFileRequest(value: unknown): value is SaveFileRequest {
 	if (!value || typeof value !== 'object') return false;
@@ -242,6 +274,10 @@ function isUpdateProjectSettingsRequest(value: unknown): value is UpdateProjectS
 }
 
 function registerDesktopIpc(): void {
+	ipcMain.handle('history:get', () => {
+		if (!repositoryService.root) throw new Error('Open a repository to view history.');
+		return gitService.getHuzzahHistory(repositoryService.root);
+	});
 	ipcMain.handle('settings:get', () => settingsService.getState(repositoryService.root));
 	ipcMain.handle('settings:update-project', (_event, request: unknown) => {
 		if (!isUpdateProjectSettingsRequest(request)) throw new Error('Invalid settings update.');
@@ -254,7 +290,7 @@ function registerDesktopIpc(): void {
 		const state = await repositoryService.getState();
 		if (state.status === 'ready') await projectService.open(state.repository.path);
 		else await projectService.close();
-		updateCloseRepositoryMenu();
+		updateRepositoryMenu();
 		return state;
 	});
 	ipcMain.handle('repository:open', async (event): Promise<RepositoryState | null> => {
@@ -269,13 +305,13 @@ function registerDesktopIpc(): void {
 		const repository = await repositoryService.open(selection.filePaths[0]);
 		await repositoryService.saveRecent(repository.path);
 		await projectService.open(repository.path);
-		updateCloseRepositoryMenu();
+		updateRepositoryMenu();
 		return { status: 'ready', repository };
 	});
 	ipcMain.handle('repository:close', async () => {
 		repositoryService.close();
 		await projectService.close();
-		updateCloseRepositoryMenu();
+		updateRepositoryMenu();
 	});
 	ipcMain.handle('repository:read-file', (_event, path: unknown) => {
 		if (typeof path !== 'string' || path.length === 0) throw new Error('A file path is required.');

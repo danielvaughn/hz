@@ -295,7 +295,15 @@ test('approves exactly the reviewed paths while preserving unrelated staged chan
 		if (result.status !== 'committed') return;
 		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), result.commit);
 		assert.equal(await git(fixture.repository, 'show', '-s', '--format=%s', 'HEAD'), 'Implement the updated value\n');
-		assert.equal(await git(fixture.repository, 'show', '-s', '--format=%b', 'HEAD'), 'Keep the public export stable.\n\n');
+		assert.equal(await git(fixture.repository, 'show', '-s', '--format=%b', 'HEAD'), [
+			'Keep the public export stable.',
+			'',
+			'HZ-Version: 1',
+			'HZ-Reconciliation: test,deterministic,7,3,0',
+			'HZ-Highlighting: test,deterministic,0,0,0',
+			'',
+			''
+		].join('\n'));
 		const committedPaths = (await git(fixture.repository, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'))
 			.trim().split('\n').filter(Boolean).sort();
 		assert.deepEqual(committedPaths, [
@@ -308,6 +316,20 @@ test('approves exactly the reviewed paths while preserving unrelated staged chan
 			'src/renamed.ts'
 		]);
 		assert.equal(await git(fixture.repository, 'diff', '--cached', '--name-only'), 'unrelated.txt\n');
+		assert.deepEqual(await new GitService().getHuzzahHistory(fixture.repository), {
+			commits: [{
+				hash: result.commit,
+				shortHash: result.commit.slice(0, 7),
+				committedAt: await git(fixture.repository, 'show', '-s', '--format=%aI', 'HEAD').then((value) => value.trim()),
+				subject: 'Implement the updated value',
+				runs: [
+					{ task: 'reconciliation', model, usage },
+					{ task: 'highlighting', model, usage: { tokens: { total: 0, input: 0, output: 0 }, estimatedCostUsd: 0 } }
+				],
+				estimatedCostUsd: 0
+			}],
+			estimatedCostUsd: 0
+		});
 		assert.equal(await readFile(join(fixture.repository, 'unrelated.txt'), 'utf8'), 'staged unrelated\n');
 		assert.equal(await readFile(join(fixture.repository, 'untracked.txt'), 'utf8'), 'leave me alone\n');
 		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");

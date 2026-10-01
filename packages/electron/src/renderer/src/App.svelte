@@ -5,6 +5,7 @@
 		FilePreview,
 		GeneratedMetadataState,
 		HighlightMark,
+		HuzzahHistory,
 		HuzzahProjectState,
 		InferenceModel,
 		InferenceUsage,
@@ -16,6 +17,7 @@
 		SourceRange
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
+	import HistoryPanel from './HistoryPanel.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 	import SettingsPage from './SettingsPage.svelte';
 	import { fileTypeIconUrl } from './file-icons';
@@ -104,6 +106,10 @@
 	let renameFileError = $state('');
 	let renamingFile = $state(false);
 	let commandPaletteOpen = $state(false);
+	let historyOpen = $state(false);
+	let historyLoading = $state(false);
+	let historyError = $state('');
+	let history = $state<HuzzahHistory | null>(null);
 	let activePage = $state<'workspace' | 'settings'>('workspace');
 	let metadataRequest = 0;
 	let synchronizationFrame: number | undefined;
@@ -120,7 +126,10 @@
 
 	function displayedTreeFor(paneIndex: number): RepositoryTreeNode[] {
 		return paneIndex === 0
-			? specificationTree(repository?.tree ?? [])
+			? specificationTree(
+				repository?.tree ?? [],
+				projectState?.config.status === 'ready' ? projectState.config.specDirectory : undefined
+			)
 			: sourceTree(repository?.tree ?? []);
 	}
 
@@ -226,12 +235,12 @@
 			(node.type === 'directory' && treeContainsSpecification(node.children ?? [])));
 	}
 
-	function specificationTree(nodes: RepositoryTreeNode[]): RepositoryTreeNode[] {
+	function specificationTree(nodes: RepositoryTreeNode[], specDirectory?: string): RepositoryTreeNode[] {
 		return nodes.flatMap((node): RepositoryTreeNode[] => {
 			if (isSpecificationFile(node)) return [node];
 			if (node.type !== 'directory') return [];
-			const children = specificationTree(node.children ?? []);
-			return children.length > 0 ? [{ ...node, children }] : [];
+			const children = specificationTree(node.children ?? [], specDirectory);
+			return children.length > 0 || node.path === specDirectory ? [{ ...node, children }] : [];
 		});
 	}
 
@@ -264,6 +273,22 @@
 
 	function errorMessage(error: unknown): string {
 		return error instanceof Error ? error.message : 'An unexpected desktop error occurred.';
+	}
+
+	async function openHistory(): Promise<void> {
+		if (!repository) return;
+		historyOpen = true;
+		historyLoading = true;
+		historyError = '';
+		const repositoryPath = repository.path;
+		try {
+			const result = await window.desktop.getHistory();
+			if (repository?.path === repositoryPath) history = result;
+		} catch (error) {
+			if (repository?.path === repositoryPath) historyError = errorMessage(error);
+		} finally {
+			if (repository?.path === repositoryPath) historyLoading = false;
+		}
 	}
 
 	function prefersReducedMotion(): boolean {
@@ -353,6 +378,8 @@
 		focusedSpecificationPath = null;
 		sourceFollowRun += 1;
 		repositoryState = nextState;
+		historyOpen = false;
+		history = null;
 		repositoryError = '';
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
@@ -1155,6 +1182,7 @@
 	onMount(() => {
 		const handleKeydown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape' && activePage === 'settings') { activePage = 'workspace'; return; }
+			if (event.key === 'Escape' && historyOpen) { historyOpen = false; return; }
 			const activePane = editorPanes[activePaneIndex];
 			const activePath = activePane?.activePath;
 			if (event.key === 'Escape' && commandPaletteOpen) { commandPaletteOpen = false; return; }
@@ -1189,6 +1217,7 @@
 		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
 		const unsubscribeOpenSettings = window.desktop.onOpenSettingsRequest(() => { activePage = 'settings'; });
+		const unsubscribeOpenHistory = window.desktop.onOpenHistoryRequest(() => void openHistory());
 		const unsubscribeProject = window.desktop.onProjectStateChange((state) => {
 			if (repository?.path === state.repositoryPath) {
 				projectState = state;
@@ -1200,7 +1229,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeOpenSettings(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeOpenSettings(); unsubscribeOpenHistory(); unsubscribeProject(); };
 	});
 </script>
 
@@ -1225,6 +1254,7 @@
 			</div>
 		</header>
 	{/if}
+	{#if historyOpen}<HistoryPanel {history} loading={historyLoading} error={historyError} onClose={() => historyOpen = false} />{/if}
 
 	{#if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
@@ -1259,7 +1289,7 @@
 							<aside class="sidebar">
 								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
 									<div class="file-tree">
-										{#if displayedTree.length === 0}<div class="tree-empty">This repository is empty.</div>{:else}
+										{#if displayedTree.length === 0}<div class="tree-empty">{editorIndex === 0 ? 'No specifications yet.' : 'No source files.'}</div>{:else}
 											{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
 												<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
 													{#if node.type === 'directory'}<ChevronRight class={`tree-chevron${pane.expandedPaths.has(node.path) ? ' expanded' : ''}`} size={12} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="tree-spacer"></span><FileIcon class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{/if}

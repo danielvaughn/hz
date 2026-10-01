@@ -176,6 +176,7 @@ export type ReconciliationProposal = {
   assumptions: string[];
   warnings: string[];
   model: InferenceModel;
+  reconciliationUsage: InferenceUsage;
   usage: InferenceUsage;
   commitMessage: string;
   commitDescription: string;
@@ -263,6 +264,26 @@ export type InferenceModel = {
 
 export type InferenceUsage = {
   tokens: { total: number; input: number; output: number };
+  estimatedCostUsd: number;
+};
+
+export type HistoryRun = {
+  task: "reconciliation" | "highlighting";
+  model: InferenceModel;
+  usage: InferenceUsage;
+};
+
+export type HistoryCommit = {
+  hash: string;
+  shortHash: string;
+  committedAt: string;
+  subject: string;
+  runs: HistoryRun[];
+  estimatedCostUsd: number;
+};
+
+export type HuzzahHistory = {
+  commits: HistoryCommit[];
   estimatedCostUsd: number;
 };
 
@@ -388,6 +409,8 @@ export type DesktopApi = Readonly<{
   closeRepository: () => Promise<void>;
   onCloseRepositoryRequest: (listener: () => void) => () => void;
   onOpenSettingsRequest: (listener: () => void) => () => void;
+  onOpenHistoryRequest: (listener: () => void) => () => void;
+  getHistory: () => Promise<HuzzahHistory>;
   getSettings: () => Promise<SettingsState>;
   updateProjectSettings: (
     request: UpdateProjectSettingsRequest,
