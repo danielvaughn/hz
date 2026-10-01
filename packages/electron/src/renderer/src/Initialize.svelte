@@ -69,9 +69,9 @@
     .launch-copy { justify-self: center; }
     .steps { display: grid; gap: 14px; max-width: 470px; margin: 24px 0 0; padding: 0; list-style: none; }
     .steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) 15px; gap: 12px; align-items: start; }
-    .steps b { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid #524528; color: #e2bd7a; font: 700 9px/1 var(--font-mono); }
+    .steps b { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid #524528; color: #e2bd7a; font: 700 11px/1 var(--font-mono); }
     .steps strong { display: block; color: var(--text); font: 600 12px/1.4 var(--font-mono); }
-    .steps span { display: block; margin-top: 4px; color: var(--text-muted); font: 10px/1.55 var(--font-mono); }
+    .steps span { display: block; margin-top: 4px; color: var(--text-muted); font: 11px/1.55 var(--font-mono); }
     .steps .done b { border-color: var(--line); color: var(--text-muted); }
     .steps .done strong { color: var(--text-muted); font-weight: 400; }
     .steps :global(.step-check) { margin-top: 4px; color: #e2bd7a; }

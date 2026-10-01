@@ -71,7 +71,7 @@
 	.history-header-actions > strong { color: #dcb36d; font: 500 14px/1 var(--font-mono); }
 	.history-header-actions button { display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
 	.history-header-actions button:hover { color: var(--text); }
-	.history-state { display: grid; place-items: center; padding: 30px; color: var(--text-muted); font: 9px/1.5 var(--font-mono); letter-spacing: 0.08em; text-align: center; }
+	.history-state { display: grid; place-items: center; padding: 30px; color: var(--text-muted); font: 11px/1.5 var(--font-mono); letter-spacing: 0.08em; text-align: center; }
 	.history-empty { color: var(--text-secondary); font-size: 12px; letter-spacing: 0.03em; }
 	.history-error { color: #cf8d7b; }
 	.history-list { min-height: 0; overflow-y: auto; }
@@ -81,13 +81,13 @@
 	.history-commit-summary:hover { background: var(--panel-hover); }
 	.history-commit-summary div { min-width: 0; }
 	.history-commit-summary strong { display: block; overflow: hidden; color: var(--text); font: 550 11px/1.3 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-	.history-commit-summary span { display: block; margin-top: 6px; color: var(--text-muted); font: 8px/1 var(--font-mono); letter-spacing: 0.03em; }
-	.history-commit-summary b { color: #cfaa69; font: 600 10px/1 var(--font-mono); }
+	.history-commit-summary span { display: block; margin-top: 6px; color: var(--text-muted); font: 11px/1 var(--font-mono); letter-spacing: 0.03em; }
+	.history-commit-summary b { color: #cfaa69; font: 600 11px/1 var(--font-mono); }
 	.history-runs { padding: 0 20px 14px; }
 	.history-run { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; padding: 11px 12px; border-top: 1px solid #30322d; background: #0e0f0d; }
 	.history-run + .history-run { margin-top: 5px; }
-	.history-run > span { grid-column: 1 / -1; color: var(--accent); font: 700 7px/1 var(--font-mono); letter-spacing: 0.13em; }
-	.history-run strong { overflow: hidden; color: var(--text-secondary); font: 500 10px/1.2 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-	.history-run small { grid-column: 1; color: var(--text-muted); font: 8px/1.2 var(--font-mono); }
-	.history-run b { grid-column: 2; grid-row: 2 / 4; align-self: center; color: #b99760; font: 600 9px/1 var(--font-mono); }
+	.history-run > span { grid-column: 1 / -1; color: var(--accent); font: 700 11px/1 var(--font-mono); letter-spacing: 0.13em; }
+	.history-run strong { overflow: hidden; color: var(--text-secondary); font: 500 11px/1.2 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+	.history-run small { grid-column: 1; color: var(--text-muted); font: 11px/1.2 var(--font-mono); }
+	.history-run b { grid-column: 2; grid-row: 2 / 4; align-self: center; color: #b99760; font: 600 11px/1 var(--font-mono); }
 </style>

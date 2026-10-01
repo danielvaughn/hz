@@ -269,7 +269,7 @@
 		background-size: 12px;
 		color: var(--text-secondary);
 		cursor: pointer;
-		font: 500 10px/1 var(--font-mono);
+		font: 500 11px/1 var(--font-mono);
 	}
 	.settings-row select:disabled,
 	.toggle:disabled {
