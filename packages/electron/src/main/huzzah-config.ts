@@ -3,7 +3,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import type { HuzzahConfigState } from '../shared/desktop';
 
-const CONFIG_PATH = '.huzzah/config.json';
+export const CONFIG_PATH = '.huzzah/config.json';
 const DEFAULT_SPEC_DIRECTORY = 'hz';
 
 function portablePath(path: string): string {

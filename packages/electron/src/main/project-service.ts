@@ -19,14 +19,19 @@ import {
   GitService,
   type GitFileChange,
   type GitRepositoryState,
-} from "./git-service";
-import { discoverHuzzahConfig, initializeHuzzahProject } from "./huzzah-config";
+} from "./git-service.ts";
+import { initializationPlan } from "../shared/initialization.ts";
+import {
+  CONFIG_PATH,
+  discoverHuzzahConfig,
+  initializeHuzzahProject,
+} from "./huzzah-config.ts";
 import {
   loadGeneratedMetadata,
   persistGeneratedHighlighting,
-} from "./generated-metadata";
-import { HighlightingService } from "./highlighting-service";
-import { ReconciliationService } from "./reconciliation-service";
+} from "./generated-metadata.ts";
+import { HighlightingService } from "./highlighting-service.ts";
+import { ReconciliationService } from "./reconciliation-service.ts";
 
 export class ProjectService {
   private repositoryPath: string | null = null;
@@ -34,12 +39,22 @@ export class ProjectService {
   private generation = 0;
   private refreshTimer: NodeJS.Timeout | null = null;
 
+  private readonly onChange: (state: HuzzahProjectState) => void;
+  private readonly git: GitService;
+  private readonly highlighting: HighlightingService;
+  private readonly reconciliation: ReconciliationService;
+
   constructor(
-    private readonly onChange: (state: HuzzahProjectState) => void = () => {},
-    private readonly git = new GitService(),
-    private readonly highlighting = new HighlightingService(),
-    private readonly reconciliation = new ReconciliationService(),
-  ) {}
+    onChange: (state: HuzzahProjectState) => void = () => {},
+    git = new GitService(),
+    highlighting = new HighlightingService(),
+    reconciliation = new ReconciliationService(),
+  ) {
+    this.onChange = onChange;
+    this.git = git;
+    this.highlighting = highlighting;
+    this.reconciliation = reconciliation;
+  }
 
   async open(repositoryPath: string): Promise<void> {
     if (this.repositoryPath && this.repositoryPath !== repositoryPath) {
@@ -111,17 +126,44 @@ export class ProjectService {
 
   async initialize(): Promise<HuzzahProjectState> {
     const repositoryPath = this.requireRepository();
-    const config = await discoverHuzzahConfig(repositoryPath);
-    if (config.status !== "missing") {
+    const [config, repositoryGit] = await Promise.all([
+      discoverHuzzahConfig(repositoryPath),
+      this.git.inspectRepository(repositoryPath),
+    ]);
+    const plan = initializationPlan(
+      config,
+      this.projectGitState(repositoryGit, config),
+    );
+    if (plan.status === "blocked") {
       throw new Error(
-        config.status === "invalid"
+        plan.reason === "invalid-config"
           ? "Fix the existing .huzzah/config.json before initializing."
-          : config.status === "ready"
-            ? "This repository is already initialized for Huzzah."
-            : "Wait for Huzzah project discovery to finish.",
+          : plan.reason === "wrong-root"
+            ? "Open the root of the git repository to initialize it."
+            : "Git must be installed to initialize this repository.",
       );
     }
-    await initializeHuzzahProject(repositoryPath);
+    if (plan.status !== "required") {
+      throw new Error(
+        plan.status === "complete"
+          ? "This repository is already initialized for Huzzah."
+          : "Wait for Huzzah project discovery to finish.",
+      );
+    }
+    if (plan.steps.includes("create-repository")) {
+      await this.git.initializeRepository(repositoryPath);
+    }
+    // Creates the specification directory and writes the configuration.
+    if (plan.steps.includes("write-config")) {
+      await initializeHuzzahProject(repositoryPath);
+    }
+    if (plan.steps.includes("commit-config")) {
+      await this.git.commitPaths(
+        repositoryPath,
+        [CONFIG_PATH],
+        "Initialize Huzzah",
+      );
+    }
     return this.refresh();
   }
 

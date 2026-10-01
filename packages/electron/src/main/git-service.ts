@@ -110,6 +110,24 @@ export class GitService {
 		};
 	}
 
+	async initializeRepository(repositoryPath: string): Promise<void> {
+		try {
+			await this.run(repositoryPath, ['init']);
+		} catch (error) {
+			throw new Error(this.errorMessage(error));
+		}
+	}
+
+	// Commits exactly the given paths, leaving anything else staged or untracked as it was.
+	async commitPaths(repositoryPath: string, paths: string[], message: string): Promise<void> {
+		try {
+			await this.run(repositoryPath, ['add', '--', ...paths]);
+			await this.run(repositoryPath, ['commit', '--only', '-m', message, '--', ...paths]);
+		} catch (error) {
+			throw new Error(this.errorMessage(error));
+		}
+	}
+
 	private historyRuns(body: string): HistoryRun[] | null {
 		const paragraphs = body.trimEnd().split(/\r?\n\r?\n/);
 		const trailers = paragraphs.at(-1)?.split(/\r?\n/) ?? [];

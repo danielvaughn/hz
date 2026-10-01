@@ -16,6 +16,7 @@
 		ReviewProposal,
 		SourceRange
 	} from '../../shared/desktop';
+	import { initializationPlan, type InitializationPlan } from '../../shared/initialization';
 	import CodeViewer from './CodeViewer.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import Initialize from './Initialize.svelte';
@@ -87,6 +88,7 @@
 	let projectActionError = $state('');
 	let initializingProject = $state(false);
 	let initializedSpecDirectory = $state<string | null>(null);
+	let initializingPlan = $state<InitializationPlan | null>(null);
 	let loadingReview = $state(false);
 	let reviewProposal = $state<ReviewProposal | null>(null);
 	let selectedReviewFile = $state<ProposalFileOperation | null>(null);
@@ -123,7 +125,18 @@
 	// Initialization returns before the watcher reports the new specification directory.
 	let awaitingInitializedTree = $derived(initializedSpecDirectory !== null &&
 		!treeHasDirectory(repository?.tree ?? [], initializedSpecDirectory));
-	let needsInitialization = $derived(projectState?.config.status === 'missing' || initializingProject || awaitingInitializedTree);
+	let finishingInitialization = $derived(initializingProject || awaitingInitializedTree);
+	let currentInitializationPlan = $derived<InitializationPlan>(projectState
+		? initializationPlan(projectState.config, projectState.git)
+		: { status: 'pending' });
+	// Project state updates arrive while steps run; keep listing the plan the user confirmed.
+	let shownInitializationPlan = $derived(finishingInitialization && initializingPlan
+		? initializingPlan
+		: currentInitializationPlan);
+	// An invalid configuration keeps the editor so the file can be fixed in place.
+	let needsInitialization = $derived(finishingInitialization ||
+		shownInitializationPlan.status === 'required' ||
+		(shownInitializationPlan.status === 'blocked' && shownInitializationPlan.reason !== 'invalid-config'));
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
 	let synchronizationShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘↵' : 'Ctrl+Enter');
 	let mappingShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M');
@@ -577,11 +590,13 @@
 
 	async function initializeProject(): Promise<void> {
 		if (!repository || initializingProject) return;
+		const plan = currentInitializationPlan;
+		initializingPlan = plan;
 		initializingProject = true;
 		projectActionError = '';
 		try {
 			const state = await window.desktop.initializeProject();
-			if (state.config.status === 'ready') {
+			if (state.config.status === 'ready' && plan.status === 'required' && plan.steps.includes('create-spec-directory')) {
 				const specDirectory = state.config.specDirectory;
 				initializedSpecDirectory = specDirectory;
 				setTimeout(() => { if (initializedSpecDirectory === specDirectory) initializedSpecDirectory = null; }, 2000);
@@ -1276,7 +1291,7 @@
 	{#if historyOpen}<HistoryPanel {history} loading={historyLoading} error={historyError} onClose={() => historyOpen = false} />{/if}
 
 	{#if repositoryState.status === 'ready' && repository && needsInitialization}
-		<Initialize repositoryName={repository.name} initializing={initializingProject || awaitingInitializedTree} error={projectActionError} onInitialize={initializeProject} />
+		<Initialize repositoryName={repository.name} plan={shownInitializationPlan} initializing={finishingInitialization} error={projectActionError} onInitialize={initializeProject} onOpenRepository={chooseRepository} />
 	{:else if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
 			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>

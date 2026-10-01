@@ -255,7 +255,8 @@ kbd {
 }
 .editor-divider {
   position: relative;
-  z-index: 3;
+  /* Above the review and synchronization panels, which would otherwise cover half the sync button. */
+  z-index: 5;
   width: 5px;
   min-width: 5px;
   min-height: 0;
