@@ -46,12 +46,30 @@ function requestCloseRepository(window?: BrowserWindow): void {
 
 function requestOpenRepository(window?: BrowserWindow): void {
 	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-	if (target && !target.isDestroyed()) target.webContents.send('repository:request-open');
+	if (!target) {
+		void openRepositoryWithoutWindow();
+		return;
+	}
+	if (!target.isDestroyed()) target.webContents.send('repository:request-open');
+}
+
+// On macOS the app stays alive with no windows. A new window restores the most recent
+// repository on load, so record the selection as recent and let the window pick it up.
+async function openRepositoryWithoutWindow(): Promise<void> {
+	const selection = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
+	if (selection.canceled || !selection.filePaths[0]) return;
+	await repositoryService.saveRecent(selection.filePaths[0]);
+	if (BrowserWindow.getAllWindows().length === 0) createWindow();
 }
 
 function requestOpenSettings(window?: BrowserWindow): void {
 	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-	if (target && !target.isDestroyed()) target.webContents.send('app:request-settings');
+	if (!target) {
+		const created = createWindow();
+		created.webContents.once('did-finish-load', () => created.webContents.send('app:request-settings'));
+		return;
+	}
+	if (!target.isDestroyed()) target.webContents.send('app:request-settings');
 }
 
 function requestOpenHistory(window?: BrowserWindow): void {
@@ -310,6 +328,7 @@ function registerDesktopIpc(): void {
 	});
 	ipcMain.handle('repository:close', async () => {
 		repositoryService.close();
+		await repositoryService.clearRecent();
 		await projectService.close();
 		updateRepositoryMenu();
 	});
@@ -460,7 +479,7 @@ function registerDesktopIpc(): void {
 	});
 }
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
 	const window = new BrowserWindow({
 		title: 'Huzzah',
 		titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -490,6 +509,7 @@ function createWindow(): void {
 	} else {
 		void window.loadFile(join(currentDirectory, '../renderer/index.html'));
 	}
+	return window;
 }
 
 app.whenReady().then(() => {
@@ -502,8 +522,15 @@ app.whenReady().then(() => {
 	});
 });
 
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
+
 app.on('window-all-closed', () => {
 	repositoryService.close();
 	projectService.suspend();
+	updateRepositoryMenu();
+	// Elsewhere, closing the last window is how the app quits, so the repository should
+	// still be restored on the next launch.
 	if (process.platform !== 'darwin') app.quit();
+	else if (!quitting) void repositoryService.clearRecent();
 });

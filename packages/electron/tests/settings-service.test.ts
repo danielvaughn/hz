@@ -33,6 +33,9 @@ test("migrates the recent repository into versioned application settings", () =>
 
   await service.setRecentRepository("/tmp/next");
   assert.equal(await service.getRecentRepository(), "/tmp/next");
+
+  await service.setRecentRepository(undefined);
+  assert.equal(await service.getRecentRepository(), undefined);
 }));
 
 test("stores task settings outside and independently for each repository", () => fixture(async (root, service) => {

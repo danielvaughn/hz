@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { ArrowUpRight, ChevronRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
+	import { ChevronRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
 	import type {
 		FilePreview,
 		GeneratedMetadataState,
@@ -22,6 +22,7 @@
 	import SettingsPage from './SettingsPage.svelte';
 	import { fileTypeIconUrl } from './file-icons';
 	import { sourcePathsForSelection, sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
+  import Launch from './Launch.svelte';
 
 	const SYNCHRONIZATION_LIMIT = 92;
 	const SYNCHRONIZATION_FRAME_INTERVAL = 80;
@@ -1389,15 +1390,7 @@
 			</div>
 		</div>
 	{:else}
-		<section class="launch-screen">
-			<div class="launch-copy">
-				<h1>Welcome to Huzzah</h1>
-				<p>Open a local repository to browse and edit supported text files in a focused workspace.</p>
-				<button class="launch-action" onclick={chooseRepository} disabled={loadingRepository}><span>{loadingRepository ? 'RESTORING WORKSPACE…' : 'OPEN A REPOSITORY'}</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
-				{#if repositoryState.status === 'missing'}<div class="notice"><strong>RECENT REPOSITORY NOT FOUND</strong><span>{repositoryState.path}</span></div>{/if}
-				{#if repositoryError}<div class="notice error-notice"><strong>COULDN’T OPEN REPOSITORY</strong><span>{repositoryError}</span></div>{/if}
-			</div>
-		</section>
+		<Launch {repositoryState} {repositoryError} {loadingRepository} {chooseRepository} />
 	{/if}
 </main>
 {/if}

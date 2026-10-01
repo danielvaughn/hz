@@ -118,7 +118,7 @@ export class SettingsService {
     return application.recentRepository;
   }
 
-  async setRecentRepository(repositoryPath: string): Promise<void> {
+  async setRecentRepository(repositoryPath: string | undefined): Promise<void> {
     await atomicWriteJson(this.applicationPath(), { version: 1, recentRepository: repositoryPath });
   }
 

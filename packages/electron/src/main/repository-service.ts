@@ -62,7 +62,7 @@ const TEXT_EXTENSIONS = new Set([
 
 export type RecentRepositoryStore = {
 	getRecentRepository(): Promise<string | undefined>;
-	setRecentRepository(path: string): Promise<void>;
+	setRecentRepository(path: string | undefined): Promise<void>;
 };
 
 export class RepositoryService {
@@ -122,6 +122,10 @@ export class RepositoryService {
 
 	async saveRecent(path: string): Promise<void> {
 		await this.recentRepositories.setRecentRepository(path);
+	}
+
+	async clearRecent(): Promise<void> {
+		await this.recentRepositories.setRecentRepository(undefined);
 	}
 
 	readFile(path: string): Promise<FilePreview> {
