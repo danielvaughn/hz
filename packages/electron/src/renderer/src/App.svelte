@@ -18,6 +18,7 @@
 	} from '../../shared/desktop';
 	import CodeViewer from './CodeViewer.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import Initialize from './Initialize.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 	import SettingsPage from './SettingsPage.svelte';
 	import { fileTypeIconUrl } from './file-icons';
@@ -1250,14 +1251,13 @@
 			>
 				<strong>{repository.name}</strong><span>{repository.path}</span>
 			</button>
-			<div class="repository-actions">
-				{#if projectState?.config.status === 'missing'}<button class="project-button initialize-button" onclick={initializeProject} disabled={initializingProject}>{initializingProject ? 'INITIALIZING…' : 'INITIALIZE'}</button>{/if}
-			</div>
 		</header>
 	{/if}
 	{#if historyOpen}<HistoryPanel {history} loading={historyLoading} error={historyError} onClose={() => historyOpen = false} />{/if}
 
-	{#if repositoryState.status === 'ready' && repository}
+	{#if repositoryState.status === 'ready' && repository && projectState?.config.status === 'missing'}
+		<Initialize repositoryName={repository.name} initializing={initializingProject} error={projectActionError} onInitialize={initializeProject} />
+	{:else if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
 			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>
 				{#each editorPanes as pane, editorIndex}

@@ -136,37 +136,6 @@ button:focus-visible,
 .repository-identity:hover:not(:disabled) span {
   color: var(--text);
 }
-.repository-actions {
-  grid-column: 3;
-  justify-self: end;
-  display: flex;
-  height: 100%;
-}
-.project-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 100%;
-  padding: 0 13px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  font: 700 8px/1 var(--font-mono);
-  letter-spacing: 0.11em;
-}
-.project-button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--panel-hover);
-}
-.project-button:disabled {
-  cursor: default;
-  opacity: 0.42;
-}
-.initialize-button {
-  color: #c9a96f;
-}
 kbd {
   min-width: 20px;
   padding: 3px 5px;
