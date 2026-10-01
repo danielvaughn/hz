@@ -31,6 +31,7 @@
 		"@codemirror/state": "^6.7.1",
 		"@codemirror/view": "^6.43.9",
 		"@earendil-works/pi-coding-agent": "^0.84.2",
+		"@fontsource-variable/jetbrains-mono": "^5.3.0",
 		"@lezer/highlight": "^1.2.3",
 		"@lucide/svelte": "^1.31.0",
 		"bits-ui": "^2.18.1",
