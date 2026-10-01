@@ -86,6 +86,7 @@
 	let projectState = $state<HuzzahProjectState | null>(null);
 	let projectActionError = $state('');
 	let initializingProject = $state(false);
+	let initializedSpecDirectory = $state<string | null>(null);
 	let loadingReview = $state(false);
 	let reviewProposal = $state<ReviewProposal | null>(null);
 	let selectedReviewFile = $state<ProposalFileOperation | null>(null);
@@ -119,6 +120,10 @@
 	let sourceFollowRun = 0;
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
+	// Initialization returns before the watcher reports the new specification directory.
+	let awaitingInitializedTree = $derived(initializedSpecDirectory !== null &&
+		!treeHasDirectory(repository?.tree ?? [], initializedSpecDirectory));
+	let needsInitialization = $derived(projectState?.config.status === 'missing' || initializingProject || awaitingInitializedTree);
 	let shortcutKey = $derived(window.desktop.platform === 'darwin' ? '⌘' : 'Ctrl');
 	let synchronizationShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘↵' : 'Ctrl+Enter');
 	let mappingShortcut = $derived(window.desktop.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M');
@@ -235,6 +240,11 @@
 	function treeContainsSpecification(nodes: RepositoryTreeNode[]): boolean {
 		return nodes.some((node) => isSpecificationFile(node) ||
 			(node.type === 'directory' && treeContainsSpecification(node.children ?? [])));
+	}
+
+	function treeHasDirectory(nodes: RepositoryTreeNode[], path: string): boolean {
+		return nodes.some((node) => node.type === 'directory' &&
+			(node.path === path || treeHasDirectory(node.children ?? [], path)));
 	}
 
 	function specificationTree(nodes: RepositoryTreeNode[], specDirectory?: string): RepositoryTreeNode[] {
@@ -382,6 +392,7 @@
 		repositoryState = nextState;
 		historyOpen = false;
 		history = null;
+		initializedSpecDirectory = null;
 		repositoryError = '';
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
@@ -491,8 +502,11 @@
 		newFileOpen = true;
 		void tick().then(() => {
 			const input = document.querySelector<HTMLInputElement>('#new-file-path');
-			input?.focus();
-			input?.select();
+			if (!input) return;
+			input.focus();
+			const nameStart = input.value.lastIndexOf('/') + 1;
+			const extensionStart = input.value.lastIndexOf('.');
+			input.setSelectionRange(nameStart, extensionStart > nameStart ? extensionStart : input.value.length);
 		});
 	}
 
@@ -566,7 +580,13 @@
 		initializingProject = true;
 		projectActionError = '';
 		try {
-			projectState = await window.desktop.initializeProject();
+			const state = await window.desktop.initializeProject();
+			if (state.config.status === 'ready') {
+				const specDirectory = state.config.specDirectory;
+				initializedSpecDirectory = specDirectory;
+				setTimeout(() => { if (initializedSpecDirectory === specDirectory) initializedSpecDirectory = null; }, 2000);
+			}
+			projectState = state;
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		} finally {
@@ -1255,8 +1275,8 @@
 	{/if}
 	{#if historyOpen}<HistoryPanel {history} loading={historyLoading} error={historyError} onClose={() => historyOpen = false} />{/if}
 
-	{#if repositoryState.status === 'ready' && repository && projectState?.config.status === 'missing'}
-		<Initialize repositoryName={repository.name} initializing={initializingProject} error={projectActionError} onInitialize={initializeProject} />
+	{#if repositoryState.status === 'ready' && repository && needsInitialization}
+		<Initialize repositoryName={repository.name} initializing={initializingProject || awaitingInitializedTree} error={projectActionError} onInitialize={initializeProject} />
 	{:else if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
 			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>
@@ -1413,11 +1433,10 @@
 	<div class="modal-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget && !creatingFile) newFileOpen = false; }}>
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-file-title">
 			<form onsubmit={submitNewFile}>
-				<header><div><span>FILES / CREATE</span><h2 id="new-file-title">New file</h2></div><button type="button" aria-label="Close new file dialog" onclick={() => newFileOpen = false} disabled={creatingFile}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
-				<label for="new-file-path">PATH RELATIVE TO REPOSITORY</label>
-				<input id="new-file-path" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
-				{#if newFileError}<p class="new-file-error" role="alert">{newFileError}</p>{:else}<p>Missing parent directories will be created automatically.</p>{/if}
-				<footer><button type="button" onclick={() => newFileOpen = false} disabled={creatingFile}>CANCEL</button><button class="primary" type="submit" disabled={creatingFile || !newFilePath.trim()}>{creatingFile ? 'CREATING…' : 'CREATE FILE'}</button></footer>
+				<header><div><h2 id="new-file-title">New file</h2></div><button type="button" aria-label="Close new file dialog" onclick={() => newFileOpen = false} disabled={creatingFile}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
+				<input id="new-file-path" aria-label="Path relative to repository" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
+				{#if newFileError}<p class="new-file-error" role="alert">{newFileError}</p>{/if}
+				<footer><button type="button" onclick={() => newFileOpen = false} disabled={creatingFile}>CANCEL</button><button class="primary" type="submit" disabled={creatingFile || !newFilePath.trim()}>{creatingFile ? 'SAVING…' : 'SAVE'}</button></footer>
 			</form>
 		</div>
 	</div>

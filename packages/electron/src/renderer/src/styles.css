@@ -1039,6 +1039,13 @@ button.column-resize {
   color: #d3d1ca;
   font: 11px/1 var(--font-mono);
 }
+.new-file-dialog h2:first-child {
+  margin-top: 0;
+}
+.new-file-dialog header + input,
+.new-file-dialog input + footer {
+  margin-top: 21px;
+}
 .new-file-dialog input:focus {
   border-color: #866c3b;
   box-shadow: 0 0 0 2px rgba(217, 164, 80, 0.08);
