@@ -406,6 +406,8 @@ export type DesktopApi = Readonly<{
   getRepositoryState: () => Promise<RepositoryState>;
   openRepository: () => Promise<RepositoryState | null>;
   onOpenRepositoryRequest: (listener: () => void) => () => void;
+  newProject: () => Promise<RepositoryState | null>;
+  onNewProjectRequest: (listener: () => void) => () => void;
   closeRepository: () => Promise<void>;
   onCloseRepositoryRequest: (listener: () => void) => () => void;
   onOpenSettingsRequest: (listener: () => void) => () => void;

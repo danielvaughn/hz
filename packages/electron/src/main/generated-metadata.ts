@@ -25,7 +25,7 @@ function portablePath(path: string): string {
 }
 
 function pathError(path: string): string | null {
-	if (!path || isAbsolute(path) || path.includes('\\')) return 'Path must be repository-relative and use forward slashes.';
+	if (!path || isAbsolute(path) || path.includes('\\')) return 'Path must be project-relative and use forward slashes.';
 	const parts = path.split('/');
 	if (parts.some((part) => !part || part === '.' || part === '..')) return 'Path contains an unsafe segment.';
 	return null;
@@ -49,7 +49,7 @@ export function hashGeneratedText(text: string): string {
 
 export function generatedArtifactPath(specificationPath: string): string {
 	if (pathError(specificationPath) || !specificationPath.toLowerCase().endsWith('.hz')) {
-		throw new Error('Specification paths must be safe repository-relative .hz paths.');
+		throw new Error('Specification paths must be safe project-relative .hz paths.');
 	}
 	return `.huzzah/generated/${specificationPath}.json`;
 }
@@ -148,15 +148,15 @@ function unavailableState(specificationPath: string, artifactPath: string, statu
 
 async function readRepositoryText(repositoryRoot: string, path: string): Promise<{ status: 'ready'; text: string } | { status: 'missing' | 'invalid'; message: string }> {
 	const target = repositoryPath(repositoryRoot, path);
-	if (!target) return { status: 'invalid', message: 'Path resolves outside the repository.' };
+	if (!target) return { status: 'invalid', message: 'Path resolves outside the project.' };
 	try {
 		const info = await lstat(target);
-		if (info.isSymbolicLink() || !info.isFile()) return { status: 'invalid', message: 'Path is not a regular repository file.' };
+		if (info.isSymbolicLink() || !info.isFile()) return { status: 'invalid', message: 'Path is not a regular project file.' };
 		const canonicalRoot = await realpath(repositoryRoot);
 		const canonicalTarget = await realpath(target);
 		const fromRoot = relative(canonicalRoot, canonicalTarget);
 		if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
-			return { status: 'invalid', message: 'Path resolves outside the repository.' };
+			return { status: 'invalid', message: 'Path resolves outside the project.' };
 		}
 		const bytes = await readFile(canonicalTarget);
 		return { status: 'ready', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
@@ -179,7 +179,7 @@ async function ensureRepositoryDirectory(repositoryRoot: string, path: string): 
 		const canonicalNext = await realpath(next);
 		const fromRoot = relative(canonicalRoot, canonicalNext);
 		if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
-			throw new Error('The generated artifact directory resolves outside the repository.');
+			throw new Error('The generated artifact directory resolves outside the project.');
 		}
 		directory = canonicalNext;
 	}

@@ -39,17 +39,17 @@
             <h1>Can’t initialize {repositoryName}</h1>
             {#if plan.reason === 'wrong-root'}
                 <p>This folder is inside a larger git repository. Open the repository’s root folder instead.</p>
-                <div class="notice"><strong>REPOSITORY ROOT</strong><span>{plan.repositoryRoot}</span></div>
+                <div class="notice"><strong>GIT REPOSITORY ROOT</strong><span>{plan.repositoryRoot}</span></div>
             {:else if plan.reason === 'git-unavailable'}
-                <p>Huzzah couldn’t run git. Install git, then reopen this repository.</p>
+                <p>Huzzah couldn’t run git. Install git, then reopen this project.</p>
             {:else}
-                <p>The existing .huzzah/config.json needs to be fixed before this repository can be used.</p>
+                <p>The existing .huzzah/config.json needs to be fixed before this project can be used.</p>
                 <div class="notice error-notice"><strong>INVALID CONFIGURATION</strong><span>{plan.message}</span></div>
             {/if}
-            <button class="launch-action" onclick={onOpenRepository}><span>OPEN ANOTHER REPOSITORY</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
+            <button class="launch-action" onclick={onOpenRepository}><span>OPEN ANOTHER PROJECT</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
         {:else}
             <h1>Initialize {repositoryName}</h1>
-            <p>This repository isn’t ready for Huzzah yet. Initializing will complete the remaining steps:</p>
+            <p>This project isn’t ready for Huzzah yet. Initializing will complete the remaining steps:</p>
             <ol class="steps">
                 {#each INITIALIZATION_STEPS as step, index (step)}
                     {#if remaining.includes(step)}
@@ -59,8 +59,8 @@
                     {/if}
                 {/each}
             </ol>
-            <button class="launch-action" onclick={onInitialize} disabled={initializing || remaining.length === 0}><span>{initializing ? 'INITIALIZING…' : 'INITIALIZE REPOSITORY'}</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
-            {#if error}<div class="notice error-notice"><strong>COULDN’T INITIALIZE REPOSITORY</strong><span>{error}</span></div>{/if}
+            <button class="launch-action" onclick={onInitialize} disabled={initializing || remaining.length === 0}><span>{initializing ? 'INITIALIZING…' : 'INITIALIZE PROJECT'}</span><strong><ArrowUpRight size={18} strokeWidth={1.75} aria-hidden="true" /></strong></button>
+            {#if error}<div class="notice error-notice"><strong>COULDN’T INITIALIZE PROJECT</strong><span>{error}</span></div>{/if}
         {/if}
     </div>
 </section>

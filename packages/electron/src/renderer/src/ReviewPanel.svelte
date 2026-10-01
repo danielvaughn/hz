@@ -158,7 +158,7 @@
 
 <section class="review-panel" aria-label="Source synchronization review">
 	{#if loading}
-		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING REPOSITORY</strong><small>Inspecting changed specifications and current source…</small></div>
+		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING PROJECT</strong><small>Inspecting changed specifications and current source…</small></div>
 	{:else if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
 			<span class="error-code">PROPOSAL / {proposal.status === 'stale' ? 'STALE' : 'INVALID'}</span>

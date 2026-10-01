@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
+import { writeStarterSpecification } from '../src/main/huzzah-config.ts';
 import { ProjectService } from '../src/main/project-service.ts';
 import { initializationPlan } from '../src/shared/initialization.ts';
 
@@ -50,6 +51,28 @@ test('initializes a folder that is not a git repository', () => withProject(asyn
 	assert.equal(await git(root, 'show', '-s', '--format=%s', 'HEAD'), 'Initialize Huzzah\n');
 	assert.equal(await git(root, 'ls-tree', '-r', '--name-only', 'HEAD'), '.huzzah/config.json\n');
 	assert.equal(await git(root, 'status', '--porcelain'), '?? README.md\n');
+}));
+
+test('leaves the starter specification of a new project waiting to be synchronized', () => withProject(async (root, service) => {
+	await rm(join(root, 'README.md'));
+	await service.open(root);
+	await service.initialize();
+	await writeStarterSpecification(root);
+
+	const state = await service.refresh();
+
+	assert.deepEqual(state.config, { status: 'ready', specDirectory: 'hz', specifications: ['hz/main.hz'] });
+	assert.deepEqual(state.git.status === 'ready' && state.git.changes, [{ kind: 'added', path: 'hz/main.hz' }]);
+	assert.equal(await git(root, 'ls-tree', '-r', '--name-only', 'HEAD'), '.huzzah/config.json\n');
+	assert.equal(await readFile(join(root, 'hz/main.hz'), 'utf8'), [
+		'fn fizzbuzz(n)',
+		'  loop n times',
+		'    divisible by 3 ? "fizz"',
+		'    by 5 ? "buzz"',
+		'    both ? "fizz buzz"',
+		''
+	].join('\n'));
+	await assert.rejects(writeStarterSpecification(root), { code: 'EEXIST' });
 }));
 
 test('commits only the configuration in a repository without commits', () => withProject(async (root, service) => {

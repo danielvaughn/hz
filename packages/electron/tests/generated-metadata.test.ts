@@ -36,9 +36,9 @@ test('normalizes line endings before hashing', () => {
 
 test('mirrors safe nested specification paths beneath generated metadata', () => {
 	assert.equal(generatedArtifactPath('hz/nested/example.hz'), '.huzzah/generated/hz/nested/example.hz.json');
-	assert.throws(() => generatedArtifactPath('../example.hz'), /safe repository-relative/);
-	assert.throws(() => generatedArtifactPath('/tmp/example.hz'), /safe repository-relative/);
-	assert.throws(() => generatedArtifactPath('hz/example.txt'), /safe repository-relative/);
+	assert.throws(() => generatedArtifactPath('../example.hz'), /safe project-relative/);
+	assert.throws(() => generatedArtifactPath('/tmp/example.hz'), /safe project-relative/);
+	assert.throws(() => generatedArtifactPath('hz/example.txt'), /safe project-relative/);
 });
 
 test('loads a checked-in current artifact and exposes only validated payloads', () => fixtureRepository(async (root) => {

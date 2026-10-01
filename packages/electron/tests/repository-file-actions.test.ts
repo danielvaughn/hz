@@ -64,7 +64,7 @@ test('rejects protected, stale-repository, and symlink-escaped mutations', () =>
 	);
 	await assert.rejects(
 		service.deleteFile({ repositoryPath: `${root}-other`, path: 'hz/original.hz' }),
-		/repository changed/
+		/project changed/
 	);
 
 	const outside = await mkdtemp(join(tmpdir(), 'huzzah-file-actions-outside-'));
@@ -73,7 +73,7 @@ test('rejects protected, stale-repository, and symlink-escaped mutations', () =>
 		await symlink(outside, join(root, 'escape'));
 		await assert.rejects(
 			service.deleteFile({ repositoryPath: root, path: 'escape/outside.hz' }),
-			/outside the repository/
+			/outside the project/
 		);
 		assert.equal(await readFile(join(outside, 'outside.hz'), 'utf8'), 'Outside\n');
 	} finally {

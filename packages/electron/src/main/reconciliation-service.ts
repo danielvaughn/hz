@@ -984,7 +984,7 @@ export class ReconciliationService {
 			id: active.proposal.id,
 			capturedHead: active.head,
 			title: 'Proposal is stale',
-			message: 'The repository changed after this proposal was prepared. Reject it and synchronize again.',
+			message: 'The project changed after this proposal was prepared. Reject it and synchronize again.',
 			reasons
 		};
 	}
@@ -999,10 +999,10 @@ export class ReconciliationService {
 			]);
 			if (head !== active.head) reasons.push('HEAD changed.');
 			if (worktree !== active.snapshot.repositoryIdentity.worktree || gitDirectory !== active.snapshot.repositoryIdentity.gitDirectory) {
-				reasons.push('The repository identity changed.');
+				reasons.push('The project identity changed.');
 			}
 		} catch {
-			reasons.push('The repository or HEAD is no longer available.');
+			reasons.push('The project or HEAD is no longer available.');
 		}
 
 		try {

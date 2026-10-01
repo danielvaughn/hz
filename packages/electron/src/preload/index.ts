@@ -18,6 +18,13 @@ const desktop: DesktopApi = Object.freeze({
     ipcRenderer.on("repository:request-open", handler);
     return () => ipcRenderer.removeListener("repository:request-open", handler);
   },
+  newProject: () =>
+    ipcRenderer.invoke("repository:new") as Promise<RepositoryState | null>,
+  onNewProjectRequest: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("repository:request-new", handler);
+    return () => ipcRenderer.removeListener("repository:request-new", handler);
+  },
   closeRepository: () =>
     ipcRenderer.invoke("repository:close") as Promise<void>,
   onCloseRepositoryRequest: (listener) => {

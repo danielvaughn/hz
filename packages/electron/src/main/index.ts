@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
-import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron';
+import type { MenuItemConstructorOptions, MessageBoxOptions, SaveDialogOptions } from 'electron';
+import { mkdir, readdir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +34,7 @@ import {
 import { RepositoryService } from './repository-service';
 import { SettingsService } from './settings-service';
 import { GitService } from './git-service';
+import { writeStarterSpecification } from './huzzah-config';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 const LEGACY_SETTINGS_FILE = 'desktop-settings.json';
@@ -56,10 +58,64 @@ function requestOpenRepository(window?: BrowserWindow): void {
 // On macOS the app stays alive with no windows. A new window restores the most recent
 // repository on load, so record the selection as recent and let the window pick it up.
 async function openRepositoryWithoutWindow(): Promise<void> {
-	const selection = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
+	const selection = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open project' });
 	if (selection.canceled || !selection.filePaths[0]) return;
 	await repositoryService.saveRecent(selection.filePaths[0]);
 	if (BrowserWindow.getAllWindows().length === 0) createWindow();
+}
+
+function requestNewProject(window?: BrowserWindow): void {
+	const target = window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	if (!target) {
+		void newProjectWithoutWindow();
+		return;
+	}
+	if (!target.isDestroyed()) target.webContents.send('repository:request-new');
+}
+
+async function newProjectWithoutWindow(): Promise<void> {
+	const path = await createProject();
+	if (!path) return;
+	await repositoryService.saveRecent(path);
+	if (BrowserWindow.getAllWindows().length === 0) createWindow();
+}
+
+// Asks where the new project should live, creates that folder, and initializes it so it
+// opens straight into the editor. Returns the folder's path, or null if nothing was created.
+async function createProject(parent?: BrowserWindow): Promise<string | null> {
+	const options: SaveDialogOptions = {
+		title: 'New project',
+		buttonLabel: 'Create',
+		nameFieldLabel: 'Project name:',
+		properties: ['createDirectory']
+	};
+	const selection = parent
+		? await dialog.showSaveDialog(parent, options)
+		: await dialog.showSaveDialog(options);
+	if (selection.canceled || !selection.filePath) return null;
+	let path: string;
+	try {
+		await mkdir(selection.filePath).catch(async (error: NodeJS.ErrnoException) => {
+			// An existing empty folder is as good as a new one; anything else is left untouched.
+			if (error.code !== 'EEXIST' || (await readdir(selection.filePath)).length > 0) throw error;
+		});
+		path = await realpath(selection.filePath);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		dialog.showErrorBox('Couldn’t create project', code === 'EEXIST' || code === 'ENOTDIR'
+			? 'Something with that name already exists there. Choose a different name.'
+			: error instanceof Error ? error.message : 'The project folder could not be created.');
+		return null;
+	}
+	await projectService.open(path);
+	try {
+		await projectService.initialize();
+		await writeStarterSpecification(path);
+	} catch {
+		// The initialize screen lists whatever is left and reports the failure when retried.
+		await projectService.refresh();
+	}
+	return path;
 }
 
 function requestOpenSettings(window?: BrowserWindow): void {
@@ -113,7 +169,14 @@ function createApplicationMenu(): void {
 			label: 'File',
 			submenu: [
 				{
-					label: 'Open Repository…',
+					label: 'New Project…',
+					accelerator: 'CmdOrCtrl+Shift+N',
+					click: (_item, window) => requestNewProject(
+						window instanceof BrowserWindow ? window : undefined
+					)
+				},
+				{
+					label: 'Open Project…',
 					accelerator: 'CmdOrCtrl+O',
 					click: (_item, window) => requestOpenRepository(
 						window instanceof BrowserWindow ? window : undefined
@@ -122,7 +185,7 @@ function createApplicationMenu(): void {
 				{ type: 'separator' },
 				{
 					id: 'close-repository',
-					label: 'Close Repository',
+					label: 'Close Project',
 					enabled: false,
 					click: (_item, window) => requestCloseRepository(
 						window instanceof BrowserWindow ? window : undefined
@@ -293,14 +356,14 @@ function isUpdateProjectSettingsRequest(value: unknown): value is UpdateProjectS
 
 function registerDesktopIpc(): void {
 	ipcMain.handle('history:get', () => {
-		if (!repositoryService.root) throw new Error('Open a repository to view history.');
+		if (!repositoryService.root) throw new Error('Open a project to view history.');
 		return gitService.getHuzzahHistory(repositoryService.root);
 	});
 	ipcMain.handle('settings:get', () => settingsService.getState(repositoryService.root));
 	ipcMain.handle('settings:update-project', (_event, request: unknown) => {
 		if (!isUpdateProjectSettingsRequest(request)) throw new Error('Invalid settings update.');
 		if (!repositoryService.root || request.repositoryPath !== repositoryService.root) {
-			throw new Error('The repository changed before settings could be saved.');
+			throw new Error('The project changed before settings could be saved.');
 		}
 		return settingsService.updateProject(request);
 	});
@@ -316,13 +379,21 @@ function registerDesktopIpc(): void {
 		const selection = parent
 			? await dialog.showOpenDialog(parent, {
 					properties: ['openDirectory'],
-					title: 'Open repository'
+					title: 'Open project'
 				})
-			: await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open repository' });
+			: await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Open project' });
 		if (selection.canceled || !selection.filePaths[0]) return null;
 		const repository = await repositoryService.open(selection.filePaths[0]);
 		await repositoryService.saveRecent(repository.path);
 		await projectService.open(repository.path);
+		updateRepositoryMenu();
+		return { status: 'ready', repository };
+	});
+	ipcMain.handle('repository:new', async (event): Promise<RepositoryState | null> => {
+		const path = await createProject(BrowserWindow.fromWebContents(event.sender) ?? undefined);
+		if (!path) return null;
+		const repository = await repositoryService.open(path);
+		await repositoryService.saveRecent(repository.path);
 		updateRepositoryMenu();
 		return { status: 'ready', repository };
 	});
@@ -372,7 +443,7 @@ function registerDesktopIpc(): void {
 		clipboard.writeText(text);
 	});
 	ipcMain.handle('repository:show-context-menu', (event, request: unknown) => {
-		if (!isRepositoryContextMenuRequest(request)) throw new Error('A valid repository item is required.');
+		if (!isRepositoryContextMenuRequest(request)) throw new Error('A valid project item is required.');
 		const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
 		return new Promise<RepositoryContextMenuAction | null>((resolve) => {
 			let selectedAction: RepositoryContextMenuAction | null = null;
@@ -427,7 +498,7 @@ function registerDesktopIpc(): void {
 	ipcMain.handle('project:start-synchronization', (_event, request: unknown) => {
 		if (!repositoryService.root || !isStartSynchronizationRequest(request) ||
 			request.repositoryPath !== repositoryService.root) {
-			throw new Error('A valid synchronization request for the open repository is required.');
+			throw new Error('A valid synchronization request for the open project is required.');
 		}
 		return projectService.startSynchronization();
 	});
@@ -466,14 +537,14 @@ function registerDesktopIpc(): void {
 	ipcMain.handle('project:regenerate-highlighting', (_event, request: unknown) => {
 		if (!repositoryService.root || !isRegenerateHighlightingRequest(request) ||
 			request.repositoryPath !== repositoryService.root || request.specificationPath.length === 0) {
-			throw new Error('A valid highlighting request for the open repository is required.');
+			throw new Error('A valid highlighting request for the open project is required.');
 		}
 		return projectService.regenerateHighlighting(request.specificationPath);
 	});
 	ipcMain.handle('project:regenerate-mappings', (_event, request: unknown) => {
 		if (!repositoryService.root || !isRegenerateMappingsRequest(request) ||
 			request.repositoryPath !== repositoryService.root || request.specificationPath.length === 0) {
-			throw new Error('A valid mapping request for the open repository is required.');
+			throw new Error('A valid mapping request for the open project is required.');
 		}
 		return projectService.regenerateMappings(request.specificationPath);
 	});

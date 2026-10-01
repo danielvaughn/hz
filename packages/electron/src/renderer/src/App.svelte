@@ -277,13 +277,17 @@
 		});
 	}
 
-	function firstFilePath(nodes: RepositoryTreeNode[]): string | null {
+	function firstFile(nodes: RepositoryTreeNode[]): RepositoryTreeNode | null {
 		for (const node of nodes) {
-			if (node.type === 'file') return node.path;
-			const child = firstFilePath(node.children ?? []);
+			if (node.type === 'file') return node;
+			const child = firstFile(node.children ?? []);
 			if (child) return child;
 		}
 		return null;
+	}
+
+	function firstFilePath(nodes: RepositoryTreeNode[]): string | null {
+		return firstFile(nodes)?.path ?? null;
 	}
 
 	function paneAcceptsPath(paneIndex: number, path: string): boolean {
@@ -459,7 +463,7 @@
 	}
 
 	async function chooseRepository(): Promise<void> {
-		if (loadingRepository || !confirmDiscardChanges('before opening another repository')) return;
+		if (loadingRepository || !confirmDiscardChanges('before opening another project')) return;
 		loadingRepository = true;
 		repositoryError = '';
 		try {
@@ -472,8 +476,26 @@
 		}
 	}
 
+	async function newProject(): Promise<void> {
+		if (loadingRepository || !confirmDiscardChanges('before creating a new project')) return;
+		loadingRepository = true;
+		repositoryError = '';
+		try {
+			const nextState = await window.desktop.newProject();
+			if (nextState) {
+				applyRepositoryState(nextState);
+				const starter = nextState.status === 'ready' ? firstFile(specificationTree(nextState.repository.tree)) : null;
+				if (starter) void openFile(starter, 0);
+			}
+		} catch (error) {
+			repositoryError = errorMessage(error);
+		} finally {
+			loadingRepository = false;
+		}
+	}
+
 	async function closeRepository(): Promise<void> {
-		if (!confirmDiscardChanges('and close this repository')) return;
+		if (!confirmDiscardChanges('and close this project')) return;
 		try {
 			await window.desktop.closeRepository();
 			clearProposalHighlights();
@@ -1252,6 +1274,7 @@
 		window.addEventListener('keydown', handleKeydown, true);
 		const unsubscribe = window.desktop.onRepositoryChange((change) => void handleRepositoryChange(change));
 		const unsubscribeOpenRepository = window.desktop.onOpenRepositoryRequest(() => void chooseRepository());
+		const unsubscribeNewProject = window.desktop.onNewProjectRequest(() => void newProject());
 		const unsubscribeCloseRepository = window.desktop.onCloseRepositoryRequest(() => void closeRepository());
 		const unsubscribeOpenSettings = window.desktop.onOpenSettingsRequest(() => { activePage = 'settings'; });
 		const unsubscribeOpenHistory = window.desktop.onOpenHistoryRequest(() => void openHistory());
@@ -1266,7 +1289,7 @@
 			repositoryError = errorMessage(error);
 			repositoryState = { status: 'empty' };
 		}).finally(() => { loadingRepository = false; });
-		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeCloseRepository(); unsubscribeOpenSettings(); unsubscribeOpenHistory(); unsubscribeProject(); };
+		return () => { stopSynchronizationProgress(true); finishLayoutResize(); window.removeEventListener('keydown', handleKeydown, true); unsubscribe(); unsubscribeOpenRepository(); unsubscribeNewProject(); unsubscribeCloseRepository(); unsubscribeOpenSettings(); unsubscribeOpenHistory(); unsubscribeProject(); };
 	});
 </script>
 
@@ -1282,7 +1305,7 @@
 				class="repository-identity"
 				onclick={chooseRepository}
 				disabled={loadingRepository}
-				aria-label={`Open another repository. Current repository: ${repository.name}, ${repository.path}`}
+				aria-label={`Open another project. Current project: ${repository.name}, ${repository.path}`}
 			>
 				<strong>{repository.name}</strong><span>{repository.path}</span>
 			</button>
@@ -1323,7 +1346,7 @@
 						{:else}
 						{#if editorIndex === 0 || rightNavigatorVisible}
 							<aside class="sidebar">
-								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} repository files`}>
+								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} project files`}>
 									<div class="file-tree">
 										{#if displayedTree.length === 0}<div class="tree-empty">{editorIndex === 0 ? 'No specifications yet.' : 'No source files.'}</div>{:else}
 											{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
@@ -1425,7 +1448,7 @@
 			</div>
 		</div>
 	{:else}
-		<Launch {repositoryState} {repositoryError} {loadingRepository} {chooseRepository} />
+		<Launch {repositoryState} {repositoryError} {loadingRepository} {newProject} {chooseRepository} />
 	{/if}
 </main>
 {/if}
@@ -1449,7 +1472,7 @@
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-file-title">
 			<form onsubmit={submitNewFile}>
 				<header><div><h2 id="new-file-title">New file</h2></div><button type="button" aria-label="Close new file dialog" onclick={() => newFileOpen = false} disabled={creatingFile}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
-				<input id="new-file-path" aria-label="Path relative to repository" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
+				<input id="new-file-path" aria-label="Path relative to project" bind:value={newFilePath} spellcheck="false" autocomplete="off" disabled={creatingFile} />
 				{#if newFileError}<p class="new-file-error" role="alert">{newFileError}</p>{/if}
 				<footer><button type="button" onclick={() => newFileOpen = false} disabled={creatingFile}>CANCEL</button><button class="primary" type="submit" disabled={creatingFile || !newFilePath.trim()}>{creatingFile ? 'SAVING…' : 'SAVE'}</button></footer>
 			</form>
@@ -1462,7 +1485,7 @@
 		<div class="new-file-dialog" role="dialog" aria-modal="true" aria-labelledby="new-folder-title">
 			<form onsubmit={submitNewFolder}>
 				<header><div><span>FILES / CREATE</span><h2 id="new-folder-title">New folder</h2></div><button type="button" aria-label="Close new folder dialog" onclick={() => newFolderOpen = false} disabled={creatingFolder}><X size={18} strokeWidth={1.5} aria-hidden="true" /></button></header>
-				<label for="new-folder-path">PATH RELATIVE TO REPOSITORY</label>
+				<label for="new-folder-path">PATH RELATIVE TO PROJECT</label>
 				<input id="new-folder-path" bind:value={newFolderPath} spellcheck="false" autocomplete="off" disabled={creatingFolder} />
 				{#if newFolderError}<p class="new-file-error" role="alert">{newFolderError}</p>{:else}<p>The new folder will be created inside the selected folder.</p>{/if}
 				<footer><button type="button" onclick={() => newFolderOpen = false} disabled={creatingFolder}>CANCEL</button><button class="primary" type="submit" disabled={creatingFolder || !newFolderPath.trim()}>{creatingFolder ? 'CREATING…' : 'CREATE FOLDER'}</button></footer>

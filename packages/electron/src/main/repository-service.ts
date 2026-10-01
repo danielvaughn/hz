@@ -161,7 +161,7 @@ export class RepositoryService {
 		}
 		const canonicalAncestor = await realpath(existingAncestor);
 		if (!this.isInsideRepository(canonicalAncestor)) {
-			throw new Error('The requested file resolves outside the repository.');
+			throw new Error('The requested file resolves outside the project.');
 		}
 		const ancestorInfo = await lstat(canonicalAncestor);
 		if (!ancestorInfo.isDirectory()) throw new Error('A parent path is not a directory.');
@@ -169,11 +169,11 @@ export class RepositoryService {
 		await mkdir(parent, { recursive: true });
 		const canonicalParent = await realpath(parent);
 		if (!this.isInsideRepository(canonicalParent)) {
-			throw new Error('The requested file resolves outside the repository.');
+			throw new Error('The requested file resolves outside the project.');
 		}
 		const canonicalParts = relative(root, canonicalParent).split(sep);
 		if (canonicalParts.some((part) => part === '.git' || part === 'node_modules')) {
-			throw new Error('Files cannot be created in protected repository directories.');
+			throw new Error('Files cannot be created in protected project directories.');
 		}
 		try {
 			await writeFile(target, '', { encoding: 'utf8', flag: 'wx' });
@@ -197,7 +197,7 @@ export class RepositoryService {
 		this.assertMutableParts(parts);
 		const target = this.resolveRepositoryPath(path);
 		const normalizedPath = relative(this.rootPath!, target).split(sep).join('/');
-		if (!normalizedPath) throw new Error('The repository root already exists.');
+		if (!normalizedPath) throw new Error('The project root already exists.');
 		await this.assertSafeParent(target);
 		try {
 			await mkdir(target, { recursive: false });
@@ -260,7 +260,7 @@ export class RepositoryService {
 
 	async writeFile(request: SaveFileRequest): Promise<SaveFileResult> {
 		if (!this.rootPath || request.repositoryPath !== this.rootPath) {
-			throw new Error('The repository changed before this file could be saved.');
+			throw new Error('The project changed before this file could be saved.');
 		}
 		const target = this.resolveRepositoryPath(request.path);
 		let disk: FilePreview | null;
@@ -296,24 +296,24 @@ export class RepositoryService {
 
 	private assertCurrentRepository(repositoryPath: string, action: string): string {
 		if (!this.rootPath || repositoryPath !== this.rootPath) {
-			throw new Error(`The repository changed before this item could be ${action}.`);
+			throw new Error(`The project changed before this item could be ${action}.`);
 		}
 		return this.rootPath;
 	}
 
 	private assertMutableParts(parts: string[]): void {
 		if (parts.some((part) => !part || part === '.' || part === '..')) {
-			throw new Error('The requested path is not a valid repository path.');
+			throw new Error('The requested path is not a valid project path.');
 		}
 		if (parts.some((part) => part === '.git' || part === 'node_modules')) {
-			throw new Error('Items cannot be changed in protected repository directories.');
+			throw new Error('Items cannot be changed in protected project directories.');
 		}
 	}
 
 	private async assertSafeParent(target: string): Promise<void> {
 		const canonicalParent = await realpath(dirname(target));
 		if (!this.isInsideRepository(canonicalParent)) {
-			throw new Error('The requested path resolves outside the repository.');
+			throw new Error('The requested path resolves outside the project.');
 		}
 		const parts = relative(this.rootPath!, canonicalParent).split(sep).filter(Boolean);
 		if (parts.length > 0) this.assertMutableParts(parts);
@@ -413,12 +413,12 @@ export class RepositoryService {
 	}
 
 	private resolveRepositoryPath(path: string): string {
-		if (!this.rootPath) throw new Error('Open a repository before reading files.');
-		if (isAbsolute(path)) throw new Error('File paths must be relative to the repository.');
+		if (!this.rootPath) throw new Error('Open a project before reading files.');
+		if (isAbsolute(path)) throw new Error('File paths must be relative to the project.');
 		const target = resolve(this.rootPath, path);
 		const relativePath = relative(this.rootPath, target);
 		if (relativePath === '..' || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
-			throw new Error('The requested file is outside the repository.');
+			throw new Error('The requested file is outside the project.');
 		}
 		return target;
 	}
@@ -444,7 +444,7 @@ export class RepositoryService {
 		if (!fileInfo.isFile()) throw new Error('The selected path is not a file.');
 		const canonicalTarget = await realpath(target);
 		if (!this.isInsideRepository(canonicalTarget)) {
-			throw new Error('The requested file resolves outside the repository.');
+			throw new Error('The requested file resolves outside the project.');
 		}
 		if (fileInfo.size > MAX_PREVIEW_BYTES) {
 			return {

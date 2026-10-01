@@ -141,7 +141,7 @@
 					</div>
 				</div>
 			</section>
-			{#if settingsState && !settingsState.project}<p class="settings-error">Open a repository to configure task settings.</p>{/if}
+			{#if settingsState && !settingsState.project}<p class="settings-error">Open a project to configure task settings.</p>{/if}
 			{#if error}<p class="settings-error" role="alert">{error}</p>{/if}
 		</div>
 	</div>

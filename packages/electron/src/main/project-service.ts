@@ -140,13 +140,13 @@ export class ProjectService {
           ? "Fix the existing .huzzah/config.json before initializing."
           : plan.reason === "wrong-root"
             ? "Open the root of the git repository to initialize it."
-            : "Git must be installed to initialize this repository.",
+            : "Git must be installed to initialize this project.",
       );
     }
     if (plan.status !== "required") {
       throw new Error(
         plan.status === "complete"
-          ? "This repository is already initialized for Huzzah."
+          ? "This project is already initialized for Huzzah."
           : "Wait for Huzzah project discovery to finish.",
       );
     }
@@ -310,7 +310,7 @@ export class ProjectService {
   }
 
   private requireRepository(): string {
-    if (!this.repositoryPath) throw new Error("Open a repository first.");
+    if (!this.repositoryPath) throw new Error("Open a project first.");
     return this.repositoryPath;
   }
 
