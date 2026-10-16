@@ -304,8 +304,8 @@ function isCopyPathRequest(value: unknown): value is CopyPathRequest {
 function isRepositoryContextMenuRequest(value: unknown): value is RepositoryContextMenuRequest {
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<RepositoryContextMenuRequest>;
-	return typeof request.path === 'string' && !!request.path &&
-		(request.type === 'file' || request.type === 'directory');
+	return typeof request.path === 'string' &&
+		(request.type === 'directory' || (request.type === 'file' && !!request.path));
 }
 
 function isRegenerateHighlightingRequest(value: unknown): value is RegenerateHighlightingRequest {

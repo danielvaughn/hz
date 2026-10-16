@@ -222,6 +222,7 @@ export type ApproveSynchronizationResult =
   | { status: "committed"; commit: string }
   | ReconciliationProposalStale;
 
+export const DEFAULT_SPEC_DIRECTORY = "hz";
 export const GENERATED_ARTIFACT_VERSION = 1 as const;
 export const HIGHLIGHT_TAXONOMY_VERSION = 1 as const;
 

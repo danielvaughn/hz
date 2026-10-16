@@ -1,10 +1,9 @@
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import type { HuzzahConfigState } from '../shared/desktop';
+import { DEFAULT_SPEC_DIRECTORY, type HuzzahConfigState } from '../shared/desktop.ts';
 
 export const CONFIG_PATH = '.huzzah/config.json';
-const DEFAULT_SPEC_DIRECTORY = 'hz';
 const STARTER_SPECIFICATION = `fn fizzbuzz(n)
   loop n times
     divisible by 3 ? "fizz"

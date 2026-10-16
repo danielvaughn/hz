@@ -16,6 +16,7 @@
 		ReviewProposal,
 		SourceRange
 	} from '../../shared/desktop';
+	import { DEFAULT_SPEC_DIRECTORY } from '../../shared/desktop';
 	import { initializationPlan, type InitializationPlan } from '../../shared/initialization';
 	import CodeViewer from './CodeViewer.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -143,13 +144,11 @@
 	let specificationChanges = $derived(projectState?.git.status === 'ready' ? projectState.git.changes : []);
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
 	let focusedTab = $derived(activeTabFor(editorPanes[activePaneIndex]));
+	let specDirectory = $derived(projectState?.config.status === 'ready' ? projectState.config.specDirectory : DEFAULT_SPEC_DIRECTORY);
 
 	function displayedTreeFor(paneIndex: number): RepositoryTreeNode[] {
 		return paneIndex === 0
-			? specificationTree(
-				repository?.tree ?? [],
-				projectState?.config.status === 'ready' ? projectState.config.specDirectory : undefined
-			)
+			? specificationTree(repository?.tree ?? [], specDirectory)
 			: sourceTree(repository?.tree ?? []);
 	}
 
@@ -260,13 +259,26 @@
 			(node.path === path || treeHasDirectory(node.children ?? [], path)));
 	}
 
-	function specificationTree(nodes: RepositoryTreeNode[], specDirectory?: string): RepositoryTreeNode[] {
+	function findDirectory(nodes: RepositoryTreeNode[], path: string): RepositoryTreeNode | null {
+		for (const node of nodes) {
+			if (node.type !== 'directory') continue;
+			if (node.path === path) return node;
+			if (path.startsWith(`${node.path}/`)) return findDirectory(node.children ?? [], path);
+		}
+		return null;
+	}
+
+	function specificationFiles(nodes: RepositoryTreeNode[]): RepositoryTreeNode[] {
 		return nodes.flatMap((node): RepositoryTreeNode[] => {
 			if (isSpecificationFile(node)) return [node];
 			if (node.type !== 'directory') return [];
-			const children = specificationTree(node.children ?? [], specDirectory);
-			return children.length > 0 || node.path === specDirectory ? [{ ...node, children }] : [];
+			const children = specificationFiles(node.children ?? []);
+			return children.length > 0 ? [{ ...node, children }] : [];
 		});
+	}
+
+	function specificationTree(nodes: RepositoryTreeNode[], specDirectory: string): RepositoryTreeNode[] {
+		return specificationFiles(findDirectory(nodes, specDirectory)?.children ?? []);
 	}
 
 	function sourceTree(nodes: RepositoryTreeNode[]): RepositoryTreeNode[] {
@@ -414,10 +426,7 @@
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
 			reviewProposal = null;
-			const specificationDirectories = specificationDirectoryPaths(nextState.repository.tree);
-			const pseudocodeExpandedPaths = new Set(specificationDirectories.length > 0
-				? specificationDirectories
-				: nextState.repository.tree.filter((node) => node.type === 'directory').slice(0, 2).map((node) => node.path));
+			const pseudocodeExpandedPaths = new Set(specificationDirectoryPaths(specificationTree(nextState.repository.tree, DEFAULT_SPEC_DIRECTORY)));
 			const sourceExpandedPaths = new Set(sourceTree(nextState.repository.tree)
 				.filter((node) => node.type === 'directory' && node.path !== '.huzzah')
 				.slice(0, 2)
@@ -484,7 +493,7 @@
 			const nextState = await window.desktop.newProject();
 			if (nextState) {
 				applyRepositoryState(nextState);
-				const starter = nextState.status === 'ready' ? firstFile(specificationTree(nextState.repository.tree)) : null;
+				const starter = nextState.status === 'ready' ? firstFile(specificationTree(nextState.repository.tree, DEFAULT_SPEC_DIRECTORY)) : null;
 				if (starter) void openFile(starter, 0);
 			}
 		} catch (error) {
@@ -517,11 +526,7 @@
 
 	function suggestedFilePath(directory?: string, paneIndex = activePaneIndex): string {
 		if (paneIndex === 0) {
-			if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.hz`;
-			if (projectState?.config.status === 'ready' && projectState.config.specifications.length === 0) {
-				return `${projectState.config.specDirectory}/untitled.hz`;
-			}
-			return 'untitled.hz';
+			return `${directory || specDirectory}/untitled.hz`;
 		}
 		if (directory !== undefined) return `${directory ? `${directory}/` : ''}untitled.txt`;
 		const activePath = editorPanes[paneIndex]?.activePath;
@@ -907,6 +912,12 @@
 		} catch (error) {
 			window.alert(errorMessage(error));
 		}
+	}
+
+	function openTreeContextMenu(event: MouseEvent, paneIndex: number): void {
+		if (event.defaultPrevented) return;
+		const root: RepositoryTreeNode = { type: 'directory', name: '', path: paneIndex === 0 ? specDirectory : '' };
+		void openRepositoryContextMenu(event, root, paneIndex);
 	}
 
 	async function revealFile(path: string): Promise<void> {
@@ -1347,7 +1358,7 @@
 						{#if editorIndex === 0 || rightNavigatorVisible}
 							<aside class="sidebar">
 								<nav class="file-navigator" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} project files`}>
-									<div class="file-tree">
+									<div class="file-tree" role="presentation" oncontextmenu={(event) => openTreeContextMenu(event, editorIndex)}>
 										{#if displayedTree.length === 0}<div class="tree-empty">{editorIndex === 0 ? 'No specifications yet.' : 'No source files.'}</div>{:else}
 											{#each visibleNodesFor(pane, editorIndex) as node (node.path)}
 												<button class:active={node.type === 'file' && pane.activePath === node.path} class="tree-row" style={`--depth: ${node.depth}`} onclick={() => node.type === 'directory' ? toggleDirectory(node.path, editorIndex) : openFile(node, editorIndex)} oncontextmenu={(event) => void openRepositoryContextMenu(event, node, editorIndex)} title={node.path}>
