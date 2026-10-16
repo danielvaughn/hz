@@ -7,7 +7,6 @@ import type {
   HuzzahProjectState,
   GeneratedMetadataState,
   ApproveSynchronizationResult,
-  ApprovalMode,
   RegenerateHighlightingResult,
 	RegenerateMappingsResult,
 	ReconciliationProposal,
@@ -224,18 +223,16 @@ export class ProjectService {
 
   async approveSynchronization(
     proposalId: string,
-    mode: ApprovalMode,
     commitMessage?: string,
     commitDescription?: string,
   ): Promise<ApproveSynchronizationResult> {
     const result = await this.reconciliation.approve(
       this.requireRepository(),
       proposalId,
-      mode,
       commitMessage,
       commitDescription,
     );
-    if (result.status === "committed" || result.status === "applied") await this.refresh();
+    if (result.status === "committed") await this.refresh();
     return result;
   }
 

@@ -28,7 +28,6 @@ import type {
 	InferenceModel,
 	InferenceUsage,
 	ApproveSynchronizationResult,
-	ApprovalMode,
 	HighlightMark,
 	ProposalDiffLine,
 	ProposalFileOperation,
@@ -763,7 +762,6 @@ export class ReconciliationService {
 	async approve(
 		repositoryPath: string,
 		proposalId: string,
-		mode: ApprovalMode,
 		commitMessage = '',
 		commitDescription = ''
 	): Promise<ApproveSynchronizationResult> {
@@ -771,14 +769,11 @@ export class ReconciliationService {
 		if (!active || active.repositoryPath !== repositoryPath) {
 			throw new Error('The reconciliation proposal is no longer available.');
 		}
-		if (!['apply', 'commit-sync', 'commit-all'].includes(mode)) throw new Error('A valid approval mode is required.');
 		const subject = commitMessage.trim();
-		if (mode !== 'apply') {
-			if (!subject) throw new Error('A commit message is required.');
-			if (subject.includes('\n') || subject.includes('\r')) throw new Error('The commit subject must be a single line.');
-			if (Buffer.byteLength(subject) > 512 || Buffer.byteLength(commitDescription) > 64 * 1024) {
-				throw new Error('The commit message is too large.');
-			}
+		if (!subject) throw new Error('A commit message is required.');
+		if (subject.includes('\n') || subject.includes('\r')) throw new Error('The commit subject must be a single line.');
+		if (Buffer.byteLength(subject) > 512 || Buffer.byteLength(commitDescription) > 64 * 1024) {
+			throw new Error('The commit message is too large.');
 		}
 
 		const paths = this.synchronizedPaths(active);
@@ -786,12 +781,9 @@ export class ReconciliationService {
 		const staleReasons = await this.stalenessReasons(active, relevantPaths);
 		if (staleReasons.length > 0) return this.staleResult(active, staleReasons);
 
-		const ref = mode === 'apply' ? '' : (await this.git(repositoryPath, ['symbolic-ref', '-q', 'HEAD'])).trim();
-		if (mode !== 'apply' && !ref.startsWith('refs/heads/')) throw new Error('Committing requires an attached local branch.');
-		let commit = '';
-		if (mode === 'commit-sync') {
-			commit = await this.buildApprovalCommit(active, paths, subject, commitDescription, false);
-		}
+		const ref = (await this.git(repositoryPath, ['symbolic-ref', '-q', 'HEAD'])).trim();
+		if (!ref.startsWith('refs/heads/')) throw new Error('Committing requires an attached local branch.');
+		const commit = await this.buildApprovalCommit(active, paths, subject, commitDescription);
 
 		const finalStaleReasons = await this.stalenessReasons(active, relevantPaths);
 		if (finalStaleReasons.length > 0) return this.staleResult(active, finalStaleReasons);
@@ -801,21 +793,12 @@ export class ReconciliationService {
 		const indexBackupPath = join(active.root, 'live-index-backup');
 		try {
 			await this.applyReviewedPaths(active, paths);
-			if (mode === 'apply') {
-				this.active.delete(proposalId);
-				await rm(active.root, { recursive: true, force: true }).catch(() => undefined);
-				return { status: 'applied' };
-			}
-			if (mode === 'commit-all') {
-				commit = await this.buildApprovalCommit(active, paths, subject, commitDescription, true);
-			}
 			liveIndexPath = resolve(repositoryPath, (await this.git(repositoryPath, ['rev-parse', '--git-path', 'index'])).trim());
 			await copyFile(liveIndexPath, indexBackupPath);
 			await this.approvalHooks.beforeRefUpdate?.();
 			await this.git(repositoryPath, ['update-ref', ref, commit, active.head]);
 			refUpdated = true;
-			if (mode === 'commit-all') await this.git(repositoryPath, ['read-tree', commit]);
-			else await this.git(repositoryPath, ['reset', '--quiet', commit, '--', ...paths]);
+			await this.git(repositoryPath, ['reset', '--quiet', commit, '--', ...paths]);
 			await this.approvalHooks.afterRefUpdate?.();
 		} catch (error) {
 			let rollbackError: unknown;
@@ -841,28 +824,18 @@ export class ReconciliationService {
 		active: ActiveProposal,
 		paths: string[],
 		subject: string,
-		commitDescription: string,
-		allTrackedChanges: boolean
+		commitDescription: string
 	): Promise<string> {
 		const indexPath = join(active.root, 'approval.index');
 		await rm(indexPath, { force: true });
-		const commitWorktree = allTrackedChanges
-			? active.repositoryPath
-			: await this.buildSyncCommitWorktree(active, paths);
 		const gitEnvironment = {
 			...process.env,
 			GIT_INDEX_FILE: indexPath,
-			GIT_WORK_TREE: commitWorktree
+			GIT_WORK_TREE: await this.buildSyncCommitWorktree(active, paths)
 		};
 		await this.gitWithOptions(active.repositoryPath, ['read-tree', active.head], { env: gitEnvironment });
-		let proposalPaths = paths;
-		if (allTrackedChanges) {
-			await this.gitWithOptions(active.repositoryPath, ['add', '-u', '--', '.'], { env: gitEnvironment });
-			proposalPaths = [];
-			for (const path of paths) if (await this.exists(resolveInside(active.repositoryPath, path))) proposalPaths.push(path);
-		}
-		if (proposalPaths.length > 0) {
-			await this.gitWithOptions(active.repositoryPath, ['add', '-f', '-A', '--', ...proposalPaths], { env: gitEnvironment });
+		if (paths.length > 0) {
+			await this.gitWithOptions(active.repositoryPath, ['add', '-f', '-A', '--', ...paths], { env: gitEnvironment });
 		}
 		const tree = (await this.gitWithOptions(active.repositoryPath, ['write-tree'], { env: gitEnvironment })).trim();
 		const body = commitDescription.trim();
@@ -913,14 +886,14 @@ export class ReconciliationService {
 		if (baseline !== null && proposed !== null && baseline.equals(proposed)) return head;
 		if (baseline === null && proposed === null) return head;
 		if (baseline === null) {
-			if (head !== null) throw new Error(`Commit Sync cannot isolate the proposed change to ${path}. Use Apply Only or Commit All.`);
+			if (head !== null) throw new Error(`Cannot commit the synchronization of ${path} without also committing manual edits to it. Commit or discard those edits and synchronize again.`);
 			return proposed;
 		}
 		if (proposed === null) {
 			if (head?.equals(baseline)) return null;
-			throw new Error(`Commit Sync cannot isolate the deletion of ${path}. Use Apply Only or Commit All.`);
+			throw new Error(`Cannot commit the deletion of ${path} without also committing manual edits to it. Commit or discard those edits and synchronize again.`);
 		}
-		if (head === null) throw new Error(`Commit Sync cannot isolate the proposed change to ${path}. Use Apply Only or Commit All.`);
+		if (head === null) throw new Error(`Cannot commit the synchronization of ${path} without also committing manual edits to it. Commit or discard those edits and synchronize again.`);
 		if (head.equals(baseline)) return proposed;
 		const mergeRoot = join(active.root, 'sync-merge');
 		await mkdir(mergeRoot, { recursive: true });
@@ -941,7 +914,7 @@ export class ReconciliationService {
 		} catch (error) {
 			const code = (error as CommandFailure).code;
 			if (typeof code === 'number' && code >= 1 && code <= 127) {
-				throw new Error(`Commit Sync overlaps an existing change in ${path}. Use Apply Only or Commit All.`);
+				throw new Error(`The synchronization of ${path} overlaps manual edits to it. Commit or discard those edits and synchronize again.`);
 			}
 			throw error;
 		}

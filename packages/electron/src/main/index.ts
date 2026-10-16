@@ -335,7 +335,6 @@ function isApproveSynchronizationRequest(value: unknown): value is ApproveSynchr
 	if (!value || typeof value !== 'object') return false;
 	const request = value as Partial<ApproveSynchronizationRequest>;
 	return typeof request.repositoryPath === 'string' && typeof request.proposalId === 'string' &&
-		['apply', 'commit-sync', 'commit-all'].includes(String(request.mode)) &&
 		(request.commitMessage === undefined || typeof request.commitMessage === 'string') &&
 		(request.commitDescription === undefined || typeof request.commitDescription === 'string');
 }
@@ -516,7 +515,6 @@ function registerDesktopIpc(): void {
 		}
 			return projectService.approveSynchronization(
 				request.proposalId,
-				request.mode,
 				request.commitMessage,
 			request.commitDescription
 		);

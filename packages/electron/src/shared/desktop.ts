@@ -210,15 +210,11 @@ export type ReviewProposal =
 export type ApproveSynchronizationRequest = {
   repositoryPath: string;
   proposalId: string;
-  mode: ApprovalMode;
   commitMessage?: string;
   commitDescription?: string;
 };
 
-export type ApprovalMode = "apply" | "commit-sync" | "commit-all";
-
 export type ApproveSynchronizationResult =
-  | { status: "applied" }
   | { status: "committed"; commit: string }
   | ReconciliationProposalStale;
 

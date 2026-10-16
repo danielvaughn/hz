@@ -2,7 +2,6 @@
 	import { onDestroy } from 'svelte';
 	import { ChevronRight, File as FileIcon, Folder, TriangleAlert } from '@lucide/svelte';
 	import type {
-		ApprovalMode,
 		ProposalFileOperation,
 		ReviewProposal
 	} from '../../shared/desktop';
@@ -16,7 +15,7 @@
 		proposal: ReviewProposal;
 		loading?: boolean;
 		onReject: () => void;
-		onApprove: (mode: ApprovalMode, commitMessage: string, commitDescription: string) => void;
+		onApprove: (commitMessage: string, commitDescription: string) => void;
 		onRetry: () => void;
 		onRetryHighlighting: (specificationPath: string) => void;
 		onSelectFile: (file: ProposalFileOperation) => void;
@@ -239,9 +238,7 @@
 			</div>
 			<div class="commit-actions">
 				<button class="reject" onclick={onReject} disabled={loading}>REJECT</button>
-				<button onclick={() => onApprove('apply', commitMessage, commitDescription)} disabled={loading}>{loading ? 'APPLYING…' : 'APPLY ONLY'}</button>
-				<button class="approve" onclick={() => onApprove('commit-sync', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT SYNC</button>
-				<button class="approve-all" onclick={() => onApprove('commit-all', commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>COMMIT ALL</button>
+				<button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'COMMITTING…' : 'COMMIT'}</button>
 			</div>
 		</footer>
 	{/if}

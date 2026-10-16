@@ -1312,7 +1312,6 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 .commit-actions .reject { color: #c78a79; }
 .commit-actions .reject:hover { border-color: #8b5448; background: rgba(210, 123, 101, 0.07); }
 .commit-actions .approve { border-color: #6f5a32; background: var(--accent-soft); color: #dfb873; }
-.commit-actions .approve-all { border-color: #744c43; color: #d49886; }
 .commit-actions button:disabled { cursor: not-allowed; opacity: 0.38; }
 .review-error, .review-loading { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 34px; text-align: center; background: radial-gradient(circle at 50% 40%, rgba(210, 123, 101, 0.055), transparent 32%), #111210; }
 .error-code { color: var(--danger); font: 700 11px/1 var(--font-mono); letter-spacing: 0.15em; }
