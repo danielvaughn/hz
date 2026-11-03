@@ -309,9 +309,18 @@ export async function loadGeneratedMetadata(repositoryRoot: string, specificatio
 		const mappingSpecificationHash = typeof entry.specificationHash === 'string'
 			? entry.specificationHash
 			: value.specification.hash;
-		const current = hashGeneratedText(specification.text) === mappingSpecificationHash && hashGeneratedText(target.text) === entry.hash;
-		if (!current) {
-			sourceMaps.push({ path, status: 'stale' });
+		const sourceCurrent = hashGeneratedText(target.text) === entry.hash;
+		if (!sourceCurrent) {
+			sourceMaps.push({ path, status: 'stale', staleReason: 'source' });
+			continue;
+		}
+		if (hashGeneratedText(specification.text) !== mappingSpecificationHash) {
+			// The source is unchanged, so its ranges still describe it accurately.
+			const sourceLines = lines(target.text);
+			const sourceRangesValid = entry.mappings.every((mapping) => mapping.source.every((range) => validRange(range, sourceLines)));
+			sourceMaps.push(sourceRangesValid
+				? { path, status: 'stale', staleReason: 'specification', mappings: entry.mappings }
+				: { path, status: 'invalid', message: 'Source-map ranges are invalid for the current files.' });
 			continue;
 		}
 		if (!validMappings(entry.mappings, specification.text, target.text)) {

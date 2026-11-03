@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { ChevronRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
 	import type {
 		FilePreview,
@@ -23,8 +23,10 @@
 	import Initialize from './Initialize.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
 	import SettingsPage from './SettingsPage.svelte';
+	import SourceExcerpts from './SourceExcerpts.svelte';
+	import { excerptFilesFor, type SourceContent } from './source-excerpts';
 	import { fileTypeIconUrl } from './file-icons';
-	import { sourcePathsForSelection, sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
+	import { sourceRangesForSelection, type SpecificationSelection } from './source-map-highlights';
   import Launch from './Launch.svelte';
 
 	const SYNCHRONIZATION_LIMIT = 92;
@@ -43,6 +45,7 @@
 		saving?: boolean;
 		saveError?: string;
 		conflict?: FilePreview | null;
+		reveal?: { line: number; id: number };
 		metadata?: GeneratedMetadataState;
 		metadataLoading?: boolean;
 		metadataRequest?: number;
@@ -82,7 +85,6 @@
 	let navigatorWidths = $state([180, 180]);
 	let rightNavigatorVisible = $state(false);
 	let specificationSelection = $state<SpecificationSelection | null>(null);
-	let focusedSpecificationPath = $state<string | null>(null);
 	let editorSplit = $state(50);
 	let layoutDrag = $state<LayoutDrag | null>(null);
 	let projectState = $state<HuzzahProjectState | null>(null);
@@ -117,10 +119,14 @@
 	let historyError = $state('');
 	let history = $state<HuzzahHistory | null>(null);
 	let activePage = $state<'workspace' | 'settings'>('workspace');
+	// The workspace is viewed through the spec (the spec beside excerpts of the code it maps
+	// to) or through the files on disk, which fill the window.
+	let sourceView = $state<'spec' | 'files'>('spec');
+	let sourceContents = $state(new Map<string, SourceContent>());
+	let revealRequest = 0;
 	let metadataRequest = 0;
 	let synchronizationFrame: number | undefined;
 	let synchronizationRun = 0;
-	let sourceFollowRun = 0;
 
 	let repository = $derived(repositoryState.status === 'ready' ? repositoryState.repository : null);
 	// Initialization returns before the watcher reports the new specification directory.
@@ -145,6 +151,62 @@
 	let canSync = $derived(projectState?.config.status === 'ready' && projectState?.git.status === 'ready' && specificationChanges.length > 0);
 	let focusedTab = $derived(activeTabFor(editorPanes[activePaneIndex]));
 	let specDirectory = $derived(projectState?.config.status === 'ready' ? projectState.config.specDirectory : DEFAULT_SPEC_DIRECTORY);
+	let activeSpecificationTab = $derived(activeTabFor(editorPanes[0]));
+	let excerptMetadata = $derived(activeSpecificationTab?.metadata);
+	let excerptPaths = $derived(excerptFilesFor(excerptMetadata)
+		.flatMap((file) => file.status === 'current' || file.status === 'dimmed' ? [file.path] : []));
+	let excerptSelections = $derived.by(() => {
+		const selections = new Map<string, SourceRange[]>();
+		if (!specificationSelection || specificationSelection.path !== activeSpecificationTab?.path) return selections;
+		for (const path of excerptPaths) {
+			const ranges = sourceRangesForSelection(excerptMetadata, specificationSelection, path);
+			if (ranges.length > 0) selections.set(path, ranges);
+		}
+		return selections;
+	});
+	// Files fills the window like a plain editor. Review still needs the spec beside it.
+	let filesOnly = $derived(sourceView === 'files' && !reviewProposal && !loadingReview);
+	let unsavedSourcePaths = $derived(new Set(editorPanes[1].tabs.filter(hasUnsavedChanges).map((tab) => tab.path)));
+
+	$effect(() => {
+		const paths = excerptPaths;
+		const known = untrack(() => sourceContents);
+		for (const path of paths) if (!known.has(path)) void loadSourceContent(path);
+	});
+
+	async function loadSourceContent(path: string): Promise<void> {
+		// A reload keeps showing the previous contents rather than flashing a loader.
+		if (!sourceContents.has(path)) sourceContents = new Map(sourceContents).set(path, { status: 'loading' });
+		let next: SourceContent;
+		try {
+			const preview = await window.desktop.readFile(path);
+			next = preview.kind === 'text'
+				? { status: 'ready', content: preview.content }
+				: { status: 'error', message: preview.reason };
+		} catch (error) {
+			next = { status: 'error', message: errorMessage(error) };
+		}
+		if (sourceContents.has(path)) sourceContents = new Map(sourceContents).set(path, next);
+	}
+
+	function setSourceView(view: 'spec' | 'files'): void {
+		if (view === 'files' && sourceView !== 'files') rightNavigatorVisible = true;
+		sourceView = view;
+		activePaneIndex = view === 'files' ? 1 : 0;
+	}
+
+	async function openSourceInFull(path: string, line?: number): Promise<void> {
+		setSourceView('files');
+		activePaneIndex = 1;
+		await ensureSourceTab(path);
+		const pane = editorPanes[1];
+		if (!pane.tabs.some((tab) => tab.path === path)) return;
+		pane.activePath = path;
+		if (line !== undefined) {
+			const reveal = { line, id: ++revealRequest };
+			pane.tabs = pane.tabs.map((tab) => tab.path === path ? { ...tab, reveal } : tab);
+		}
+	}
 
 	function displayedTreeFor(paneIndex: number): RepositoryTreeNode[] {
 		return paneIndex === 0
@@ -160,11 +222,6 @@
 		return pane.tabs.find((tab) => tab.path === pane.activePath) ?? null;
 	}
 
-	function displayedTabsFor(pane: EditorPaneState, paneIndex: number): OpenTab[] {
-		if (paneIndex !== 1 || focusedSpecificationPath === null) return pane.tabs;
-		const activeTab = activeTabFor(pane);
-		return activeTab ? [activeTab] : [];
-	}
 
 	function allOpenTabs(): OpenTab[] {
 		return editorPanes.flatMap((pane) => pane.tabs);
@@ -416,9 +473,8 @@
 		clearProposalHighlights();
 		loadingReview = false;
 		specificationSelection = null;
-		focusedSpecificationPath = null;
-		sourceFollowRun += 1;
 		repositoryState = nextState;
+		sourceContents = new Map();
 		historyOpen = false;
 		history = null;
 		initializedSpecDirectory = null;
@@ -516,8 +572,6 @@
 			newFileOpen = false;
 			editorPanes = [createEditorPane(), createEditorPane()];
 			activePaneIndex = 0;
-			focusedSpecificationPath = null;
-			sourceFollowRun += 1;
 			repositoryError = '';
 		} catch (error) {
 			repositoryError = errorMessage(error);
@@ -819,7 +873,6 @@
 				const nextMetadata = tab.dirty ? staleMetadata(metadata) : preserveEditedHighlighting(metadata, tab.metadata);
 				return { ...tab, metadata: nextMetadata, metadataLoading: false };
 			});
-			if (paneIndex === 0 && focusedSpecificationPath === path) void followSpecificationSelection();
 		} catch {
 			pane.tabs = pane.tabs.map((tab) => tab.path === path && tab.metadataRequest === request ? { ...tab, metadataLoading: false } : tab);
 		}
@@ -885,7 +938,6 @@
 					mapping: { status: 'complete', model: result.model, usage: result.usage }
 				} : candidate);
 			}
-			if (focusedSpecificationPath === path) void followSpecificationSelection();
 		} catch (error) {
 			editorPanes[0].tabs = editorPanes[0].tabs.map((candidate) => candidate.path === path
 				? { ...candidate, mapping: { status: 'error', error: errorMessage(error) } }
@@ -1025,8 +1077,9 @@
 			highlighting: metadata.highlighting.status === 'current'
 				? { status: 'stale', marks: metadata.highlighting.marks }
 				: metadata.highlighting,
+			// Unsaved spec edits leave the source untouched, so its ranges stay accurate.
 			sourceMaps: metadata.sourceMaps.map((target) => target.status === 'current'
-				? { path: target.path, status: 'stale' }
+				? { path: target.path, status: 'stale', staleReason: 'specification', mappings: target.mappings }
 				: target)
 		};
 	}
@@ -1099,43 +1152,6 @@
 
 	function updateSpecificationSelection(path: string, range: SourceRange | null): void {
 		specificationSelection = range ? { path, range } : null;
-		void followSpecificationSelection();
-	}
-
-	function updateSpecificationFocus(path: string, focused: boolean): void {
-		if (focused) {
-			focusedSpecificationPath = path;
-			void followSpecificationSelection();
-		} else if (focusedSpecificationPath === path) {
-			focusedSpecificationPath = null;
-			sourceFollowRun += 1;
-		}
-	}
-
-	async function followSpecificationSelection(): Promise<void> {
-		const run = ++sourceFollowRun;
-		const selection = specificationSelection;
-		if (!selection || focusedSpecificationPath !== selection.path || editorPanes[0].activePath !== selection.path) return;
-		const specificationTab = editorPanes[0].tabs.find((tab) => tab.path === selection.path);
-		const sourcePath = sourcePathsForSelection(specificationTab?.metadata, selection)[0];
-		if (!sourcePath) return;
-		const loading = ensureSourceTab(sourcePath);
-		if (run === sourceFollowRun && editorPanes[1].tabs.some((tab) => tab.path === sourcePath)) {
-			editorPanes[1].activePath = sourcePath;
-		}
-		await loading;
-		if (run !== sourceFollowRun || focusedSpecificationPath !== selection.path ||
-			editorPanes[0].activePath !== selection.path) return;
-		if (editorPanes[1].tabs.some((tab) => tab.path === sourcePath)) {
-			editorPanes[1].activePath = sourcePath;
-		}
-	}
-
-	function sourceMapHighlightsFor(tab: OpenTab): SourceRange[] {
-		if (!specificationSelection || editorPanes[0].activePath !== specificationSelection.path) return [];
-		if (hasUnsavedChanges(tab) || tab.conflict !== undefined) return [];
-		const specificationTab = editorPanes[0].tabs.find((candidate) => candidate.path === specificationSelection?.path);
-		return sourceRangesForSelection(specificationTab?.metadata, specificationSelection, tab.path);
 	}
 
 	async function saveTab(path: string, paneIndex = activePaneIndex): Promise<boolean> {
@@ -1195,10 +1211,17 @@
 				});
 			}
 			repositoryState = { status: 'ready', repository: { ...repository, tree: change.tree } };
+			const removed = [...sourceContents.keys()].filter((path) => !filePaths.has(path));
+			if (removed.length > 0) {
+				const next = new Map(sourceContents);
+				for (const path of removed) next.delete(path);
+				sourceContents = next;
+			}
 			void refreshOpenMetadata();
 			return;
 		}
 		void refreshOpenMetadata();
+		if (sourceContents.has(change.path)) void loadSourceContent(change.path);
 		const hasOpenTextTab = editorPanes.some((pane) => pane.tabs.some((tab) => tab.path === change.path && tab.preview?.kind === 'text'));
 		if (!hasOpenTextTab) return;
 		let disk: FilePreview | null = null;
@@ -1319,6 +1342,12 @@
 			>
 				<strong>{repository.name}</strong><span>{repository.path}</span>
 			</button>
+			{#if !needsInitialization}
+				<div class="source-view-toggle" role="group" aria-label="Workspace view">
+					<button type="button" aria-pressed={sourceView === 'spec'} title="View the code through your spec" disabled={!!reviewProposal || loadingReview} onclick={() => setSourceView('spec')}>Spec</button>
+					<button type="button" aria-pressed={sourceView === 'files'} title="Browse and edit the files on disk directly" disabled={!!reviewProposal || loadingReview} onclick={() => setSourceView('files')}>Files</button>
+				</div>
+			{/if}
 		</header>
 	{/if}
 	{#if historyOpen}<HistoryPanel {history} loading={historyLoading} error={historyError} onClose={() => historyOpen = false} />{/if}
@@ -1327,11 +1356,12 @@
 		<Initialize repositoryName={repository.name} plan={shownInitializationPlan} initializing={finishingInitialization} error={projectActionError} onInitialize={initializeProject} onOpenRepository={chooseRepository} />
 	{:else if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
-			<div class="editor-columns" style={`grid-template-columns: minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}>
+			<!-- The spec pane stays mounted while hidden so its cursor and undo history survive. -->
+			<div class="editor-columns" class:files-only={filesOnly} style={`grid-template-columns: ${filesOnly ? 'minmax(0, 1fr)' : `minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}`}>
 				{#each editorPanes as pane, editorIndex}
 					{@const activeTab = activeTabFor(pane)}
 					{@const displayedTree = displayedTreeFor(editorIndex)}
-					<div class:active={activePaneIndex === editorIndex} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || rightNavigatorVisible ? `${navigatorWidths[editorIndex]}px 5px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => activePaneIndex = editorIndex}>
+					<div class:active={activePaneIndex === editorIndex} class:hidden-pane={filesOnly && editorIndex === 0} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || (rightNavigatorVisible && sourceView === 'files') ? `${navigatorWidths[editorIndex]}px 5px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => { if (editorIndex === 0 || sourceView === 'files') activePaneIndex = editorIndex; }}>
 						{#if editorIndex === 1 && loadingReview && reviewProposal === null}
 							<section class="synchronization-panel" aria-label="Synchronization in progress">
 								<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
@@ -1353,6 +1383,17 @@
 							</section>
 						{:else if editorIndex === 1 && reviewProposal}
 							<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(message, description) => void approveReview(message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} onSelectFile={(file) => selectedReviewFile = file} />
+						{:else if editorIndex === 1 && sourceView === 'spec'}
+							<SourceExcerpts
+								specificationPath={activeSpecificationTab?.state === 'ready' ? activeSpecificationTab.path : null}
+								metadata={excerptMetadata}
+								metadataLoading={activeSpecificationTab?.metadataLoading}
+								contents={sourceContents}
+								selected={excerptSelections}
+								unsavedPaths={unsavedSourcePaths}
+								{mappingShortcut}
+								onOpenFile={(path, line) => void openSourceInFull(path, line)}
+							/>
 						{:else}
 						{#if editorIndex === 0 || rightNavigatorVisible}
 							<aside class="sidebar">
@@ -1382,8 +1423,8 @@
 						{/if}
 
 						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
-							{#if displayedTabsFor(pane, editorIndex).length > 0}<div class="tabs" role="tablist" aria-label="Open files">
-								{#each displayedTabsFor(pane, editorIndex) as tab (tab.path)}
+							{#if pane.tabs.length > 0}<div class="tabs" role="tablist" aria-label="Open files">
+								{#each pane.tabs as tab (tab.path)}
 									{@const fileIconUrl = fileTypeIconUrl(tab.path)}
 									<div class:active={tab.path === pane.activePath} class:attention={tab.conflict !== undefined || !!tab.saveError} class="tab">
 										<button class="tab-select" role="tab" aria-selected={tab.path === pane.activePath} onclick={() => { activePaneIndex = editorIndex; pane.activePath = tab.path; }}>
@@ -1415,10 +1456,9 @@
 												path={activeTab.path}
 												content={activeTab.buffer ?? activeTab.preview.content}
 												highlights={highlightsFor(activeTab)}
-												sourceMapHighlights={editorIndex === 1 ? sourceMapHighlightsFor(activeTab) : []}
+												reveal={activeTab.reveal}
 												onChange={(content) => editFile(activeTab.path, content, editorIndex)}
 												onSelectionChange={editorIndex === 0 ? (range) => updateSpecificationSelection(activeTab.path, range) : undefined}
-												onFocusChange={editorIndex === 0 ? (focused) => updateSpecificationFocus(activeTab.path, focused) : undefined}
 											/>
 										</div>
 									{:else if activeTab.preview?.kind === 'unsupported'}
@@ -1431,7 +1471,7 @@
 						{/if}
 					</div>
 					{#if editorIndex === 0}
-						<div class="editor-divider">
+						<div class="editor-divider" class:hidden-pane={filesOnly}>
 							<button
 								class="column-resize editor-resize"
 								class:dragging={layoutDrag?.kind === 'editors'}

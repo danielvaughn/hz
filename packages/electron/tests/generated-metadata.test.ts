@@ -56,14 +56,25 @@ test('classifies all metadata as stale after specification drift', () => fixture
 	await writeFile(join(root, specificationPath), 'Changed\n', 'utf8');
 	const state = await loadGeneratedMetadata(root, specificationPath);
 	assert.deepEqual(state.highlighting, { status: 'stale' });
-	assert.deepEqual(state.sourceMaps, [{ path: 'src/greeting.ts', status: 'stale' }]);
+	assert.equal(state.sourceMaps.length, 1);
+	assert.equal(state.sourceMaps[0]?.status, 'stale');
+	assert.equal(state.sourceMaps[0]?.staleReason, 'specification');
+	// The source is unchanged, so its last-known ranges remain usable.
+	assert.equal(state.sourceMaps[0]?.mappings?.length, 1);
 }));
 
 test('keeps highlighting current while classifying a changed source target as stale', () => fixtureRepository(async (root) => {
 	await writeFile(join(root, 'src/greeting.ts'), 'x\n', 'utf8');
 	const state = await loadGeneratedMetadata(root, specificationPath);
 	assert.equal(state.highlighting.status, 'current');
-	assert.deepEqual(state.sourceMaps, [{ path: 'src/greeting.ts', status: 'stale' }]);
+	assert.deepEqual(state.sourceMaps, [{ path: 'src/greeting.ts', status: 'stale', staleReason: 'source' }]);
+}));
+
+test('treats a map as source-stale when both the specification and source changed', () => fixtureRepository(async (root) => {
+	await writeFile(join(root, specificationPath), 'Changed\n', 'utf8');
+	await writeFile(join(root, 'src/greeting.ts'), 'x\n', 'utf8');
+	const state = await loadGeneratedMetadata(root, specificationPath);
+	assert.deepEqual(state.sourceMaps, [{ path: 'src/greeting.ts', status: 'stale', staleReason: 'source' }]);
 }));
 
 test('classifies missing and malformed source-map targets independently', () => fixtureRepository(async (root) => {

@@ -314,6 +314,12 @@ export type GeneratedMetadataState = {
   sourceMaps: Array<{
     path: string;
     status: Exclude<MetadataStatus, "missing"> | "missing";
+    /**
+     * Why a stale map is stale. When only the specification changed, the source still
+     * matches, so its source ranges remain accurate and `mappings` is included; the
+     * specification ranges are not trustworthy. When the source changed, nothing is.
+     */
+    staleReason?: "specification" | "source";
     mappings?: SourceMapping[];
     message?: string;
   }>;

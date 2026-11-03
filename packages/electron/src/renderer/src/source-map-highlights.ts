@@ -13,18 +13,6 @@ function overlaps(left: SourceRange, right: SourceRange): boolean {
 	return comparePositions(left.from, right.to) < 0 && comparePositions(left.to, right.from) > 0;
 }
 
-export function sourcePathsForSelection(
-	metadata: GeneratedMetadataState | undefined,
-	selection: SpecificationSelection | null
-): string[] {
-	if (!selection || metadata?.specificationPath !== selection.path) return [];
-	return metadata.sourceMaps.flatMap((sourceMap) =>
-		sourceMap.status === 'current' && sourceMap.mappings?.some((mapping) => overlaps(mapping.specification, selection.range))
-			? [sourceMap.path]
-			: []
-	);
-}
-
 export function sourceRangesForSelection(
 	metadata: GeneratedMetadataState | undefined,
 	selection: SpecificationSelection | null,
