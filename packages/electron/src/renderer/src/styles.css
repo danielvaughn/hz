@@ -17,6 +17,7 @@
   --text-muted: #65675f;
   --accent: #d9a450;
   --accent-soft: rgba(217, 164, 80, 0.13);
+  --interactive: #0a84ff;
   --danger: #d27b65;
   --syntax-keyword: #c9a260;
   --syntax-function: #79aaa5;
@@ -155,10 +156,47 @@ kbd {
   min-height: 0;
 }
 .sidebar {
+  /* The sidebars use cool grays; these override the app-wide warm tokens locally. */
+  --text: #d5d7dc;
+  --text-secondary: #93959b;
+  --text-muted: #64666c;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
-  background: var(--panel);
+  background: #111214;
+}
+/* The sidebar resize handle is invisible until hovered, focused or dragged. */
+button.column-resize.navigator-resize {
+  background: #111214;
+}
+/* Extends the grab area 4px past each side of the 5px strip without changing the layout. */
+button.navigator-resize::after {
+  position: absolute;
+  inset: 0 -4px;
+  content: "";
+}
+/* The line runs the full height of the handle, with a gap for the icon at its center. */
+button.navigator-resize span {
+  background: transparent;
+  mask-image: linear-gradient(to bottom, #000 calc(50% - 14px), transparent calc(50% - 14px) calc(50% + 14px), #000 calc(50% + 14px));
+}
+button.navigator-resize:hover span,
+button.navigator-resize:focus-visible span,
+button.navigator-resize.dragging span {
+  background: repeating-linear-gradient(to bottom, #55575e 0 4px, transparent 4px 8px);
+}
+button.navigator-resize .resize-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  color: #73757c;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+button.navigator-resize:hover .resize-icon,
+button.navigator-resize:focus-visible .resize-icon,
+button.navigator-resize.dragging .resize-icon {
+  opacity: 1;
 }
 .file-navigator {
   display: grid;
@@ -170,7 +208,7 @@ kbd {
   overflow: auto;
   padding: 8px 0 20px;
   scrollbar-width: thin;
-  scrollbar-color: #34362f transparent;
+  scrollbar-color: #33353a transparent;
 }
 .tree-row {
   --depth: 0;
@@ -192,24 +230,29 @@ kbd {
 }
 .tree-row:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.025);
 }
+/* The selected file is a rounded gray pill with a blue icon. */
 .tree-row.active {
+  isolation: isolate;
+  background: transparent;
   color: var(--text);
-  background: rgba(255, 255, 255, 0.065);
 }
 .tree-row.active::before {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: #74776f;
+  z-index: -1;
+  inset: 1px 6px;
+  border-radius: 5px;
+  background: #2c2e33;
   content: "";
+}
+.tree-row.active .tree-icon {
+  color: var(--interactive);
 }
 .tree-row .tree-chevron {
   width: 12px;
   height: 12px;
   flex: 0 0 auto;
-  stroke: #676960;
+  stroke: #66686e;
   transition: transform 140ms ease;
 }
 .tree-row .tree-chevron.expanded {
@@ -228,6 +271,9 @@ kbd {
 .tree-icon {
   flex: 0 0 auto;
   color: #77766a;
+}
+.sidebar .tree-icon {
+  color: #73757b;
 }
 .tree-empty {
   padding: 26px 18px;
@@ -1385,9 +1431,9 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   gap: 2px;
   margin-right: 10px;
   padding: 2px;
-  border: 1px solid var(--line);
+  border: 1px solid #34363b;
   border-radius: 5px;
-  background: var(--void);
+  background: #34363b;
   -webkit-app-region: no-drag;
 }
 .source-view-toggle button {
@@ -1396,18 +1442,13 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: var(--text-muted);
+  color: #fff;
   font: 500 11px/1 var(--font-display);
   letter-spacing: 0.01em;
   transition: color 120ms ease, background 120ms ease;
 }
-.source-view-toggle button:hover:not(:disabled) {
-  color: var(--text);
-}
 .source-view-toggle button[aria-pressed="true"] {
-  background: var(--panel-raised);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--interactive);
 }
 .source-view-toggle button:disabled {
   cursor: default;
@@ -1556,4 +1597,39 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 /* Files view: the source pane fills the window. */
 .editor-columns .hidden-pane {
   display: none;
+}
+
+/* Spec editor: the pseudocode sits in a rounded bubble that hugs its content, like a chat prompt. */
+.editor-workspace:first-child .text-editor-shell > .code-viewer {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  height: auto;
+  margin: 16px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #191a1d;
+}
+.editor-workspace:first-child .code-viewer .cm-editor {
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.editor-workspace:first-child .code-viewer .cm-content {
+  padding: 14px 0;
+}
+.editor-workspace:first-child .code-viewer .cm-gutters {
+  background: transparent;
+}
+.editor-workspace:first-child .code-viewer .cm-selectionBackground,
+.editor-workspace:first-child .code-viewer ::selection {
+  background-color: rgba(150, 156, 170, 0.24) !important;
+}
+
+/* Spec editor: no file tabs for now. The editor takes the tab row's space. */
+.editor-workspace:first-child .tabs {
+  display: none;
+}
+.editor-workspace:first-child .editor-content {
+  grid-row: 1 / -1;
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { ChevronRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
+	import { ChevronRight, ChevronsLeftRight, ChevronsRight, File as FileIcon, Folder, X } from '@lucide/svelte';
 	import type {
 		FilePreview,
 		GeneratedMetadataState,
@@ -1419,7 +1419,7 @@
 								onpointerdown={(event) => beginNavigatorResize(event, editorIndex)}
 								onkeydown={(event) => resizeNavigatorWithKeyboard(event, editorIndex)}
 								ondblclick={() => navigatorWidths[editorIndex] = 180}
-							><span></span></button>
+							><span></span><ChevronsLeftRight class="resize-icon" size={16} strokeWidth={1.75} aria-hidden="true" /></button>
 						{/if}
 
 						<section class="editor-area" aria-label={editorIndex === 0 ? 'Left editor' : 'Right editor'}>
