@@ -81,7 +81,7 @@
 		height: 10px;
 		flex: 0 0 auto;
 		border-radius: 50%;
-		background: #3a3b35;
+		background: #393a40;
 	}
 	:global(.reasoning-option[data-state='checked'] .reasoning-mark) {
 		background: var(--accent);
@@ -97,7 +97,7 @@
 		max-width: 240px;
 		padding: 7px 9px;
 		border-radius: 3px;
-		background: #242522;
+		background: #232427;
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
 		color: var(--text);
 		font: 500 11px/1.4 var(--font-display);

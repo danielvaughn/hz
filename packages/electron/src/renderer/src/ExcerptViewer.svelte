@@ -106,15 +106,15 @@
 
 	const theme = EditorView.theme(
 		{
-			'&': { backgroundColor: 'transparent', color: '#d8d6d0', fontSize: '12.5px' },
+			'&': { backgroundColor: 'transparent', color: '#d5d6dc', fontSize: '12.5px' },
 			'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.62', overflowX: 'auto', overflowY: 'hidden' },
 			'.cm-content': { padding: '6px 0' },
 			'.cm-line': { padding: '0 18px 0 12px' },
-			'.cm-gutters': { backgroundColor: 'transparent', borderRight: '1px solid var(--line-soft)', color: '#4d5048' },
+			'.cm-gutters': { backgroundColor: 'transparent', borderRight: '1px solid var(--line-soft)', color: '#4d4e54' },
 			'.cm-lineNumbers .cm-gutterElement': { minWidth: '40px', padding: '0 10px 0 10px', cursor: 'pointer' },
 			'.cm-lineNumbers .cm-gutterElement:hover': { color: 'var(--text-secondary)' },
 			'&.cm-focused': { outline: 'none' },
-			'.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(217, 164, 80, 0.18) !important' },
+			'.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(150, 156, 170, 0.24) !important' },
 			'.cm-excerpt-gap': {
 				// No margin: CodeMirror measures block widgets by their border box, and any
 				// margin would push the line-number gutter out of step with the code.
@@ -133,13 +133,13 @@
 			},
 			'.cm-excerpt-gap:hover': { color: 'var(--text)', background: 'rgba(255, 255, 255, 0.04)' },
 			'.cm-source-map-line': {
-				backgroundColor: 'rgba(217, 164, 80, 0.04)',
-				backgroundImage: 'linear-gradient(rgba(217, 164, 80, 0.5), rgba(217, 164, 80, 0.5))',
+				backgroundColor: 'rgba(10, 132, 255, 0.04)',
+				backgroundImage: 'linear-gradient(rgba(10, 132, 255, 0.5), rgba(10, 132, 255, 0.5))',
 				backgroundPosition: '3px 0',
 				backgroundRepeat: 'no-repeat',
 				backgroundSize: '2px 100%'
 			},
-			'.cm-source-map-range': { backgroundColor: 'rgba(217, 164, 80, 0.08)', borderRadius: '2px' }
+			'.cm-source-map-range': { backgroundColor: 'rgba(10, 132, 255, 0.08)', borderRadius: '2px' }
 		},
 		{ dark: true }
 	);

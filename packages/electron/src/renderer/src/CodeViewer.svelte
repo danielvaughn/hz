@@ -72,17 +72,17 @@
 
 	const theme = EditorView.theme(
 		{
-			'&': { height: '100%', backgroundColor: 'transparent', color: '#d8d6d0', fontSize: '13px' },
+			'&': { height: '100%', backgroundColor: 'transparent', color: '#d5d6dc', fontSize: '13px' },
 			'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.72', overflow: 'auto' },
 			'.cm-content': { padding: '22px 0 64px' },
 			'.cm-line': { padding: '0 28px 0 14px' },
-			'.cm-gutters': { backgroundColor: '#121311', borderRight: 'none', color: '#555850' },
+			'.cm-gutters': { backgroundColor: '#111215', borderRight: 'none', color: '#55565c' },
 			'.cm-lineNumbers .cm-gutterElement': { minWidth: '44px', padding: '0 10px 0 12px' },
-			'.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'rgba(217, 164, 80, 0.035)' },
+			'.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'rgba(10, 132, 255, 0.035)' },
 			'&.cm-focused': { outline: 'none' },
-			'.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(217, 164, 80, 0.18) !important' },
-			'.cm-cursor': { borderLeftColor: '#d9a450' },
-			'.cm-foldPlaceholder': { backgroundColor: '#24251f', border: '1px solid #35372f', color: '#a6a89f' },
+			'.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(150, 156, 170, 0.24) !important' },
+			'.cm-cursor': { borderLeftColor: '#0a84ff' },
+			'.cm-foldPlaceholder': { backgroundColor: '#232427', border: '1px solid #35363c', color: '#a5a6ac' },
 			'.cm-intent-action': { color: '#7ab4ff' },
 			'.cm-intent-object': { color: '#7fcfe0' },
 			'.cm-intent-condition': { color: '#d09ad8' },

@@ -161,7 +161,7 @@
 		justify-content: space-between;
 		padding: 0 16px 0 var(--traffic-light-inset);
 		border-bottom: 1px solid var(--line);
-		background: #10110f;
+		background: #0f1013;
 		-webkit-app-region: drag;
 	}
 	.settings-titlebar h1 {
@@ -185,7 +185,7 @@
 		-webkit-app-region: no-drag;
 	}
 	.settings-titlebar button:hover {
-		border-color: #3a3b35;
+		border-color: #393a40;
 		background: var(--panel-hover);
 		color: var(--text);
 	}
@@ -194,7 +194,7 @@
 		overflow: auto;
 		padding: 48px 32px 72px;
 		scrollbar-width: thin;
-		scrollbar-color: #34362f transparent;
+		scrollbar-color: #34353b transparent;
 	}
 	.settings-form {
 		display: grid;
@@ -260,10 +260,10 @@
 		width: 100%;
 		height: 30px;
 		padding: 0 32px 0 9px;
-		border: 1px solid #34362f;
+		border: 1px solid #34353b;
 		border-radius: 3px;
-		background-color: #171815;
-		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394968e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+		background-color: #16171a;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2393959b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 		background-repeat: no-repeat;
 		background-position: right 10px center;
 		background-size: 12px;
@@ -318,9 +318,9 @@
 		width: 32px;
 		height: 18px;
 		margin: 0;
-		border: 1px solid #3a3b35;
+		border: 1px solid #393a40;
 		border-radius: 10px;
-		background: #1c1d1a;
+		background: #1b1c1f;
 		cursor: pointer;
 		transition: background 120ms ease, border-color 120ms ease;
 	}
@@ -336,7 +336,7 @@
 		transition: transform 120ms ease, background 120ms ease;
 	}
 	.toggle:checked {
-		border-color: #8c6d38;
+		border-color: #38618c;
 		background: var(--accent-soft);
 	}
 	.toggle:checked::after {
