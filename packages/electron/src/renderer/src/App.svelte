@@ -1449,7 +1449,7 @@
 									{:else if activeTab.state === 'error'}
 										<div class="message-state error-state"><span class="state-code">FILE / ERROR</span><h2>Couldn’t keep this file open.</h2><p>{activeTab.error}</p></div>
 									{:else if activeTab.preview?.kind === 'text'}
-										<div class="text-editor-shell">
+										<div class="text-editor-shell" class:unsaved={hasUnsavedChanges(activeTab)}>
 											{#if activeTab.conflict !== undefined}
 												<div class="conflict-banner" role="alert"><div><strong>FILE CHANGED ON DISK</strong><span>{activeTab.conflict ? 'Choose which version to keep. Huzzah did not overwrite the external edit.' : 'The file was removed outside Huzzah. Your edit remains open and has not been written.'}</span></div>{#if activeTab.conflict?.kind === 'text'}<div class="banner-actions"><button onclick={() => useDiskVersion(activeTab.path, editorIndex)}>USE DISK</button><button class="primary" onclick={() => keepLocalVersion(activeTab.path, editorIndex)}>KEEP MINE</button></div>{/if}</div>
 											{:else if activeTab.saveError}

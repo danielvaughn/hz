@@ -1644,6 +1644,22 @@ button.review-note-pill:disabled { color: #56575d; cursor: default; }
   background-color: rgba(150, 156, 170, 0.24) !important;
 }
 
+/* Unsaved spec edits: a dot in the bubble's top-right corner, level with the first line. */
+.editor-workspace:first-child .text-editor-shell.unsaved > .code-viewer {
+  position: relative;
+}
+.editor-workspace:first-child .text-editor-shell.unsaved > .code-viewer::after {
+  position: absolute;
+  top: 21px;
+  right: 12px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  content: "";
+  pointer-events: none;
+}
+
 /* Spec editor: no file tabs for now. The editor takes the tab row's space. */
 .editor-workspace:first-child .tabs {
   display: none;
