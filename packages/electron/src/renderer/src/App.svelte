@@ -13,6 +13,9 @@
 		RepositoryState,
 		RepositoryTreeNode,
 		ProposalFileOperation,
+		ReconciliationProposal,
+		ReconciliationProposalError,
+		ReconciliationProposalStale,
 		ReviewProposal,
 		SourceRange
 	} from '../../shared/desktop';
@@ -71,6 +74,13 @@
 	type LayoutDrag =
 		| { kind: 'navigator'; paneIndex: number; startX: number; startWidth: number; maxWidth: number }
 		| { kind: 'editors'; left: number; width: number };
+	// Where a synchronization stands. Only `reviewing` accepts a commit or a highlighting retry.
+	type Review =
+		| { phase: 'idle' }
+		| { phase: 'preparing' }
+		| { phase: 'reviewing' | 'committing' | 'refreshing-highlighting'; proposal: ReconciliationProposal }
+		// A failed or stale proposal: nothing to review, only to retry or dismiss.
+		| { phase: 'unavailable'; proposal: ReconciliationProposalError | ReconciliationProposalStale };
 
 	function createEditorPane(expandedPaths = new Set<string>()): EditorPaneState {
 		return { tabs: [], activePath: null, expandedPaths };
@@ -92,8 +102,7 @@
 	let initializingProject = $state(false);
 	let initializedSpecDirectory = $state<string | null>(null);
 	let initializingPlan = $state<InitializationPlan | null>(null);
-	let loadingReview = $state(false);
-	let reviewProposal = $state<ReviewProposal | null>(null);
+	let review = $state.raw<Review>({ phase: 'idle' });
 	let selectedReviewFile = $state<ProposalFileOperation | null>(null);
 	let sourcePathBeforeReview = $state<string | null>(null);
 	let proposalHighlights = $state(new Map<string, HighlightMark[]>());
@@ -165,9 +174,10 @@
 		return selections;
 	});
 	// Files fills the window like a plain editor. Review still needs the spec beside it.
-	let filesOnly = $derived(sourceView === 'files' && !reviewProposal && !loadingReview);
+	let filesOnly = $derived(sourceView === 'files' && review.phase === 'idle');
 	// The view is locked while a proposal is being prepared or reviewed, but not by an error.
-	let viewToggleLocked = $derived(loadingReview || reviewProposal?.status === 'ready');
+	let viewToggleLocked = $derived(review.phase !== 'idle' && review.phase !== 'unavailable');
+	let reviewProposal = $derived('proposal' in review ? review.proposal : null);
 	let unsavedSourcePaths = $derived(new Set(editorPanes[1].tabs.filter(hasUnsavedChanges).map((tab) => tab.path)));
 
 	$effect(() => {
@@ -193,7 +203,7 @@
 
 	function setSourceView(view: 'spec' | 'files'): void {
 		// A failed or stale proposal has nothing to review; changing views dismisses it.
-		if (reviewProposal && reviewProposal.status !== 'ready') void rejectReview();
+		if (review.phase === 'unavailable') void rejectReview();
 		if (view === 'files' && sourceView !== 'files') rightNavigatorVisible = true;
 		sourceView = view;
 		activePaneIndex = view === 'files' ? 1 : 0;
@@ -474,8 +484,7 @@
 
 	function applyRepositoryState(nextState: RepositoryState): void {
 		stopSynchronizationProgress(true);
-		clearProposalHighlights();
-		loadingReview = false;
+		endReview();
 		specificationSelection = null;
 		repositoryState = nextState;
 		sourceContents = new Map();
@@ -485,7 +494,6 @@
 		repositoryError = '';
 		if (nextState.status === 'ready') {
 			newFileOpen = false;
-			reviewProposal = null;
 			const pseudocodeExpandedPaths = new Set(specificationDirectoryPaths(specificationTree(nextState.repository.tree, DEFAULT_SPEC_DIRECTORY)));
 			const sourceExpandedPaths = new Set(sourceTree(nextState.repository.tree)
 				.filter((node) => node.type === 'directory' && node.path !== '.huzzah')
@@ -506,8 +514,8 @@
 			]);
 			if (state?.repositoryPath === repositoryPath && repository?.path === repositoryPath) {
 				projectState = state;
-				if (activeReview) {
-					reviewProposal = activeReview;
+				if (activeReview && review.phase === 'idle') {
+					review = reviewFor(activeReview);
 					showProposalHighlights(activeReview);
 				}
 				void refreshOpenMetadata();
@@ -567,12 +575,10 @@
 		if (!confirmDiscardChanges('and close this project')) return;
 		try {
 			await window.desktop.closeRepository();
-			clearProposalHighlights();
 			stopSynchronizationProgress(true);
-			loadingReview = false;
+			endReview();
 			repositoryState = { status: 'empty' };
 			projectState = null;
-			reviewProposal = null;
 			newFileOpen = false;
 			editorPanes = [createEditorPane(), createEditorPane()];
 			activePaneIndex = 0;
@@ -694,60 +700,67 @@
 		}
 	}
 
+	function reviewFor(proposal: ReviewProposal): Review {
+		return proposal.status === 'ready' ? { phase: 'reviewing', proposal } : { phase: 'unavailable', proposal };
+	}
+
+	function endReview(): void {
+		clearProposalHighlights();
+		review = { phase: 'idle' };
+		selectedReviewFile = null;
+		sourcePathBeforeReview = null;
+	}
+
 	async function openReview(): Promise<void> {
-		if (!repository || !canSync || loadingReview) return;
+		if (!repository || !canSync || (review.phase !== 'idle' && review.phase !== 'unavailable')) return;
 		if (allOpenTabs().some((tab) => tab.dirty || tab.saving || tab.conflict !== undefined)) {
 			projectActionError = 'Save or resolve all open file changes before reviewing synchronization.';
 			return;
 		}
 		sourcePathBeforeReview = editorPanes[1].activePath;
 		selectedReviewFile = null;
-		loadingReview = true;
+		clearProposalHighlights();
+		review = { phase: 'preparing' };
 		projectActionError = '';
 		const repositoryPath = repository.path;
 		const progressRun = startSynchronizationProgress();
+		// Closing or switching the project invalidates the run and resets the review itself.
+		const current = () => progressRun === synchronizationRun && repository?.path === repositoryPath;
 		try {
 			const proposal = await window.desktop.startSynchronization({ repositoryPath });
-			if (progressRun !== synchronizationRun || repository?.path !== repositoryPath) return;
+			if (!current()) return;
 			showProposalHighlights(proposal);
 			await finishSynchronizationProgress(progressRun);
-			if (progressRun === synchronizationRun && repository?.path === repositoryPath) reviewProposal = proposal;
+			if (current()) review = reviewFor(proposal);
 		} catch (error) {
-			if (progressRun === synchronizationRun) {
-				stopSynchronizationProgress();
-				projectActionError = errorMessage(error);
-				loadingReview = false;
-				synchronizationRun += 1;
-			}
-		} finally {
-			if (progressRun === synchronizationRun) loadingReview = false;
+			if (!current()) return;
+			stopSynchronizationProgress(true);
+			projectActionError = errorMessage(error);
+			endReview();
 		}
 	}
 
 	async function rejectReview(): Promise<void> {
-		const proposal = reviewProposal;
-		if (!repository || !proposal || proposal.status === 'error') {
-			clearProposalHighlights();
-			reviewProposal = null;
-			selectedReviewFile = null;
-			sourcePathBeforeReview = null;
+		// A commit in flight cannot be rejected, and there is nothing to reject before a proposal exists.
+		if (review.phase === 'idle' || review.phase === 'preparing' || review.phase === 'committing') return;
+		const proposal = review.proposal;
+		if (!repository || proposal.status === 'error') {
+			endReview();
 			return;
 		}
 		try {
 			await window.desktop.rejectSynchronization({ repositoryPath: repository.path, proposalId: proposal.id });
-			clearProposalHighlights();
-			reviewProposal = null;
-			selectedReviewFile = null;
-			sourcePathBeforeReview = null;
+			if (reviewProposal === proposal) endReview();
 		} catch (error) {
 			projectActionError = errorMessage(error);
 		}
 	}
 
 	async function approveReview(commitMessage: string, commitDescription: string): Promise<void> {
-		const proposal = reviewProposal;
-		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
-		loadingReview = true;
+		if (!repository || review.phase !== 'reviewing') return;
+		const proposal = review.proposal;
+		const committing: Review = { phase: 'committing', proposal };
+		review = committing;
 		projectActionError = '';
 		const reviewedFile = selectedReviewFile;
 		const previousSourcePath = sourcePathBeforeReview;
@@ -758,19 +771,17 @@
 				commitMessage,
 				commitDescription
 			});
-			if (result.status === 'stale') reviewProposal = result;
+			if (review !== committing) return;
+			if (result.status === 'stale') review = { phase: 'unavailable', proposal: result };
 			else {
 				await restoreSourceEditorAfterReview(proposal, reviewedFile, previousSourcePath);
 				await refreshOpenMetadata();
-				clearProposalHighlights();
-				reviewProposal = null;
-				selectedReviewFile = null;
-				sourcePathBeforeReview = null;
+				if (review === committing) endReview();
 			}
 		} catch (error) {
+			if (review !== committing) return;
 			projectActionError = errorMessage(error);
-		} finally {
-			loadingReview = false;
+			review = { phase: 'reviewing', proposal };
 		}
 	}
 
@@ -831,25 +842,25 @@
 	}
 
 	async function retryProposalHighlighting(specificationPath: string): Promise<void> {
-		const proposal = reviewProposal;
-		if (!repository || !proposal || proposal.status !== 'ready' || loadingReview) return;
-		const repositoryPath = repository.path;
-		const proposalId = proposal.id;
-		loadingReview = true;
+		if (!repository || review.phase !== 'reviewing') return;
+		const proposal = review.proposal;
+		// Rejecting the proposal or leaving the project abandons the refresh.
+		const refreshing: Review = { phase: 'refreshing-highlighting', proposal };
+		review = refreshing;
 		projectActionError = '';
 		try {
 			const nextProposal = await window.desktop.retryProposalHighlighting({
-				repositoryPath,
-				proposalId,
+				repositoryPath: repository.path,
+				proposalId: proposal.id,
 				specificationPath
 			});
-			if (repository?.path !== repositoryPath || reviewProposal?.status !== 'ready' || reviewProposal.id !== proposalId) return;
-			reviewProposal = nextProposal;
+			if (review !== refreshing) return;
+			review = { phase: 'reviewing', proposal: nextProposal };
 			showProposalHighlights(nextProposal);
 		} catch (error) {
+			if (review !== refreshing) return;
 			projectActionError = errorMessage(error);
-		} finally {
-			loadingReview = false;
+			review = { phase: 'reviewing', proposal };
 		}
 	}
 
@@ -911,7 +922,7 @@
 	}
 
 	async function regenerateMappings(path: string): Promise<void> {
-		if (!repository || !isSpecification(path) || loadingReview || reviewProposal) return;
+		if (!repository || !isSpecification(path) || review.phase !== 'idle') return;
 		if (!specificationSelection || specificationSelection.path !== path || editorPanes[0].activePath !== path) return;
 		commandPaletteOpen = false;
 		const tab = editorPanes[0].tabs.find((candidate) => candidate.path === path);
@@ -1368,7 +1379,7 @@
 					{@const activeTab = activeTabFor(pane)}
 					{@const displayedTree = displayedTreeFor(editorIndex)}
 					<div class:active={activePaneIndex === editorIndex} class:hidden-pane={filesOnly && editorIndex === 0} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || (rightNavigatorVisible && sourceView === 'files') ? `${navigatorWidths[editorIndex]}px 0px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => { if (editorIndex === 0 || sourceView === 'files') activePaneIndex = editorIndex; }}>
-						{#if editorIndex === 1 && loadingReview && reviewProposal === null}
+						{#if editorIndex === 1 && review.phase === 'preparing'}
 							<section class="synchronization-panel" aria-label="Synchronization in progress">
 								<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
 									<div class="synchronization-processes">
@@ -1388,7 +1399,7 @@
 								</div>
 							</section>
 						{:else if editorIndex === 1 && reviewProposal}
-							<ReviewPanel proposal={reviewProposal} loading={loadingReview} onReject={() => void rejectReview()} onApprove={(message, description) => void approveReview(message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} onSelectFile={(file) => selectedReviewFile = file} />
+							<ReviewPanel proposal={reviewProposal} busy={review.phase === 'committing' || review.phase === 'refreshing-highlighting' ? review.phase : null} onReject={() => void rejectReview()} onApprove={(message, description) => void approveReview(message, description)} onRetry={() => void openReview()} onRetryHighlighting={(path) => void retryProposalHighlighting(path)} onSelectFile={(file) => selectedReviewFile = file} />
 						{:else if editorIndex === 1 && sourceView === 'spec'}
 							<SourceExcerpts
 								specificationPath={activeSpecificationTab?.state === 'ready' ? activeSpecificationTab.path : null}
@@ -1492,10 +1503,10 @@
 								<button
 									class="divider-sync available"
 									type="button"
-									aria-label={loadingReview ? 'Preparing synchronization review' : 'Synchronize editor panes'}
+									aria-label={review.phase === 'preparing' ? 'Preparing synchronization review' : 'Synchronize editor panes'}
 									title={`Review and synchronize changes (${synchronizationShortcut})`}
 									onclick={() => openReview()}
-									disabled={loadingReview}
+									disabled={review.phase === 'preparing'}
 								><span>Sync</span><ChevronsRight size={14} strokeWidth={1.75} aria-hidden="true" /></button>
 							{/if}
 						</div>
@@ -1516,7 +1527,7 @@
 			<button disabled={!focusedTab || !isSpecification(focusedTab.path) || focusedTab.highlighting?.status === 'running'} onclick={() => focusedTab && regenerateHighlighting(focusedTab.path, activePaneIndex)}>
 				<strong>Regenerate Highlighting</strong><span>{focusedTab && isSpecification(focusedTab.path) ? focusedTab.path : 'Open a specification to run this command'}</span>
 			</button>
-			<button disabled={!specificationSelection || editorPanes[0].activePath !== specificationSelection.path || loadingReview || !!reviewProposal} onclick={() => specificationSelection && regenerateMappings(specificationSelection.path)}>
+			<button disabled={!specificationSelection || editorPanes[0].activePath !== specificationSelection.path || review.phase !== 'idle'} onclick={() => specificationSelection && regenerateMappings(specificationSelection.path)}>
 				<strong>Regenerate Source Mappings</strong><span>{specificationSelection ? `${specificationSelection.path} · ${mappingShortcut}` : 'Place the cursor in a specification to run this command'}</span>
 			</button>
 		</div>

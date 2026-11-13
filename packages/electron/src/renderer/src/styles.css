@@ -1380,7 +1380,7 @@ button.review-note-pill:disabled { color: #56575d; cursor: default; }
 .commit-actions .reject:hover:not(:disabled) { border-color: #ff453a; background: rgba(255, 69, 58, 0.12); color: #ff5a50; }
 .commit-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .commit-actions button:disabled { cursor: not-allowed; opacity: 0.38; }
-.review-error, .review-loading { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 34px; text-align: center; background: radial-gradient(circle at 50% 40%, rgba(210, 123, 101, 0.055), transparent 32%), #101114; }
+.review-error { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 34px; text-align: center; background: radial-gradient(circle at 50% 40%, rgba(210, 123, 101, 0.055), transparent 32%), #101114; }
 /* The error block is centered in the panel; its contents are left-aligned within it. */
 .review-error { display: grid; grid-template-columns: fit-content(420px); place-content: center; justify-items: start; text-align: left; }
 /* The icon hangs in the left margin so the title stays flush with the text below it. */
@@ -1389,11 +1389,7 @@ button.review-note-pill:disabled { color: #56575d; cursor: default; }
 .review-error p { max-width: 420px; margin: 11px 0; color: #a0a1a7; font: 12px/1.55 var(--font-mono); }
 .review-error small { color: #68696f; font: 11px/1 var(--font-mono); letter-spacing: 0.08em; }
 .review-error button { height: 33px; margin-top: 21px; padding: 0 13px; border: 1px solid #325070; background: var(--accent-soft); color: #669dd8; cursor: pointer; font: 700 11px/1 var(--font-mono); letter-spacing: 0.1em; }
-.review-loading span { width: 42px; height: 42px; margin-bottom: 19px; border: 1px solid #303d4a; border-top-color: var(--accent); border-radius: 50%; animation: review-spin 900ms linear infinite; }
-.review-loading strong { color: #7494b7; font: 700 11px/1 var(--font-mono); letter-spacing: 0.13em; }
-.review-loading small { margin-top: 8px; color: #626369; font: 11px/1 var(--font-mono); }
 @keyframes review-enter { from { opacity: 0; } to { opacity: 1; } }
-@keyframes review-spin { to { transform: rotate(360deg); } }
 .error-notice {
   border-color: var(--danger);
 }

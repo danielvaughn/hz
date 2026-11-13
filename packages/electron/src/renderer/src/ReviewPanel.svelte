@@ -12,9 +12,9 @@
 		| { type: 'file'; name: string; path: string; file: ProposalFileOperation };
 	type VisibleReviewTreeNode = ReviewTreeNode & { depth: number };
 
-	let { proposal, loading = false, onReject, onApprove, onRetry, onRetryHighlighting, onSelectFile }: {
+	let { proposal, busy = null, onReject, onApprove, onRetry, onRetryHighlighting, onSelectFile }: {
 		proposal: ReviewProposal;
-		loading?: boolean;
+		busy?: 'committing' | 'refreshing-highlighting' | null;
 		onReject: () => void;
 		onApprove: (commitMessage: string, commitDescription: string) => void;
 		onRetry: () => void;
@@ -181,9 +181,7 @@
 {/snippet}
 
 <section class="review-panel" aria-label="Source synchronization review">
-	{#if loading}
-		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING PROJECT</strong><small>Inspecting changed specifications and current source…</small></div>
-	{:else if proposal.status === 'error' || proposal.status === 'stale'}
+	{#if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
 			<h3><TriangleAlert class="error-glyph" size={19} strokeWidth={1.75} aria-hidden="true" />{proposal.title}</h3>
 			<p>{proposal.message}</p>
@@ -264,7 +262,7 @@
 
 			{#if failedHighlighting.length > 0}
 				<div class="review-notes">
-					<section class="review-note"><h3>HIGHLIGHTING <span>{failedHighlighting.length}</span></h3><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></section>
+					<section class="review-note"><h3>HIGHLIGHTING <span>{failedHighlighting.length}</span></h3><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)} disabled={busy !== null}>{busy === 'refreshing-highlighting' ? 'RETRYING…' : 'RETRY'}</button></li>{/each}</ul></section>
 				</div>
 			{/if}
 
@@ -274,8 +272,8 @@
 					<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
 				</div>
 				<div class="commit-actions">
-					<button class="reject" onclick={onReject} disabled={loading}>Reject</button>
-					<button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'Committing…' : 'Commit'}</button>
+					<button class="reject" onclick={onReject} disabled={busy === 'committing'}>Reject</button>
+					<button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={busy !== null || !commitMessage.trim()}>{busy === 'committing' ? 'Committing…' : 'Commit'}</button>
 				</div>
 			</footer>
 		</div>

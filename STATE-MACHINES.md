@@ -7,9 +7,9 @@ what goes wrong because the machine is implicit.
 Paths are relative to `packages/electron`. Line numbers were correct when this was written and
 will drift.
 
-**Status:** machine 3 (the proposal registry and approval transaction in
-`src/main/reconciliation-service.ts`) has been made explicit and is not listed below. The
-numbering is kept from the original inventory, so it skips 3.
+**Status:** machines 1 (the sync and review lifecycle in the renderer) and 3 (the proposal registry
+and approval transaction in `src/main/reconciliation-service.ts`) have been made explicit and are
+not listed below. The numbering is kept from the original inventory, so it skips them.
 
 **Approach:** no shared state machine utility. Replace each cluster of booleans with one
 discriminated `phase` union and keep the guards next to it. Revisit a shared helper only if the
@@ -17,28 +17,6 @@ same mechanics show up in two converted machines. The one pattern that already r
 latest-wins token (`synchronizationRun`, `metadataRequest`, `generation`, `watcherGeneration`).
 
 ## Larger machines
-
-### 1. Sync and review lifecycle (renderer)
-
-`src/renderer/src/App.svelte:95-102`, `697-854`
-
-- **Variables:** `loadingReview`, `reviewProposal` (null / ready / error / stale),
-  `synchronizationRun`, `synchronizationFinishing`, `synchronizationFrame`,
-  `selectedReviewFile`, `sourcePathBeforeReview`, `proposalHighlights`.
-- **Real states:** idle → preparing → finish animation → reviewing → committing or retrying
-  highlighting → idle, plus error and stale.
-- **Problems:** `loadingReview` means three different things (preparing, committing, retrying
-  highlighting).
-  - `ReviewPanel.svelte:184` replaces the whole panel with "RECONCILING PROJECT" whenever
-    `loading` is true, so the "Committing…" label at `:278` can never show.
-  - "Try again" from an error keeps the error proposal set, so the progress bars at
-    `App.svelte:1371` (which require `reviewProposal === null`) never show on a retry.
-  - `rejectReview` never checks `loadingReview`, so Escape (`:1308`) sends a reject while an
-    approve is in flight. The main process now refuses that reject, but the error lands in
-    `projectActionError`, which the workspace view does not display. The fix is a guard in
-    `rejectReview`.
-  - A proposal restored on load (`loadProjectState`, `:501`) sets `reviewProposal` without
-    `sourcePathBeforeReview`.
 
 ### 2. Open tab / file buffer (renderer)
 
@@ -186,9 +164,7 @@ These are discriminated unions today and need no work: `RepositoryState`, `Huzza
 
 ## Suggested order
 
-1. Machine 1, which finishes the Escape-during-commit fix and removes the dead "Committing…"
-   state.
-2. Machine 2, which has the most scattered guards.
-3. Machine 5 together with 7, since the reset paths and the modals overlap.
-4. Machine 4.
-5. The rest as they get in the way.
+1. Machine 2, which has the most scattered guards.
+2. Machine 5 together with 7, since the reset paths and the modals overlap.
+3. Machine 4.
+4. The rest as they get in the way.
