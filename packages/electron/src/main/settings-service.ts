@@ -73,6 +73,8 @@ const PROVIDER_ENVIRONMENT: Record<string, readonly string[]> = {
   "xiaomi-token-plan-sgp": ["XIAOMI_TOKEN_PLAN_SGP_API_KEY"],
 };
 
+const MODELS_FILE_SOURCE = "models.json";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -184,7 +186,12 @@ export class SettingsService {
     const modelRuntime = runtime ?? await this.runtime;
     const connections = modelRuntime.getProviders().flatMap((provider): ProviderConnection[] => {
       const key = PROVIDER_ENVIRONMENT[provider.id]?.find((name) => Boolean(this.environment[name]));
-      return key ? [{ provider: provider.id, name: provider.name, environmentVariable: key }] : [];
+      if (key) return [{ provider: provider.id, name: provider.name, environmentVariable: key }];
+      // Providers declared in pi's models.json (Ollama and other local servers) carry their own credentials.
+      const source = modelRuntime.getProviderAuthStatus(provider.id).source;
+      return source === "models_json_key" || source === "models_json_command"
+        ? [{ provider: provider.id, name: provider.name, environmentVariable: MODELS_FILE_SOURCE }]
+        : [];
     }).sort((left, right) => left.name.localeCompare(right.name));
     const connected = new Set(connections.map((connection) => connection.provider));
     const models = modelRuntime.getModels().filter((model) => connected.has(model.provider)).map((model) => ({

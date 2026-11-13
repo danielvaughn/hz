@@ -44,7 +44,9 @@ test("stores task settings outside and independently for each repository", () =>
   await Promise.all([mkdir(first), mkdir(second)]);
 
   const initial = await service.getState(first);
-  assert.deepEqual(initial.connections.map(({ provider, environmentVariable }) => ({ provider, environmentVariable })), [
+  // Providers from the developer's own ~/.pi/agent/models.json are machine-specific, so ignore them here.
+  const environmentConnections = initial.connections.filter(({ environmentVariable }) => environmentVariable !== "models.json");
+  assert.deepEqual(environmentConnections.map(({ provider, environmentVariable }) => ({ provider, environmentVariable })), [
     { provider: "openai", environmentVariable: "OPENAI_API_KEY" },
   ]);
   assert.ok(initial.models.length > 0);

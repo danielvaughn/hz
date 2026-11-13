@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import { ChevronRight, File as FileIcon, Folder, TriangleAlert } from '@lucide/svelte';
+	import { onDestroy, type Snippet } from 'svelte';
+	import { Popover, Tooltip } from 'bits-ui';
+	import { ChevronRight, ChevronsLeftRight, Coins, File as FileIcon, Folder, TriangleAlert } from '@lucide/svelte';
 	import type {
 		ProposalFileOperation,
 		ReviewProposal
@@ -31,23 +32,23 @@
 	let reviewTreeBounds: { left: number; width: number } | null = null;
 
 	let readyProposal = $derived(proposal.status === 'ready' ? proposal : null);
-	let selected = $derived(readyProposal?.operations.find((file) => file.id === selectedId) ?? readyProposal?.operations[0] ?? null);
 	let sourceFiles = $derived(readyProposal?.operations.filter((file) => !file.generatedMetadata) ?? []);
+	let selected = $derived(sourceFiles.find((file) => file.id === selectedId) ?? sourceFiles[0] ?? null);
 	let failedHighlighting = $derived(readyProposal?.highlighting.filter((result) => result.status === 'error') ?? []);
-	let additions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.additions, 0) ?? 0);
-	let deletions = $derived(readyProposal?.operations.reduce((sum, file) => sum + file.deletions, 0) ?? 0);
-	let reviewTree = $derived(buildReviewTree(readyProposal?.operations ?? []));
+	let additions = $derived(sourceFiles.reduce((sum, file) => sum + file.additions, 0));
+	let deletions = $derived(sourceFiles.reduce((sum, file) => sum + file.deletions, 0));
+	let reviewTree = $derived(buildReviewTree(sourceFiles));
 	let visibleReviewTree = $derived(flattenReviewTree(reviewTree, expandedReviewPaths));
 
 	$effect(() => {
 		if (!readyProposal || readyProposal.id === initializedProposalId) return;
 		initializedProposalId = readyProposal.id;
-		const initialFile = sourceFiles[0] ?? readyProposal.operations[0];
+		const initialFile = sourceFiles[0];
 		selectedId = initialFile?.id ?? '';
 		if (initialFile) onSelectFile(initialFile);
 		commitMessage = readyProposal.commitMessage;
 		commitDescription = readyProposal.commitDescription;
-		expandedReviewPaths = new Set(collectReviewDirectories(buildReviewTree(readyProposal.operations)));
+		expandedReviewPaths = new Set(collectReviewDirectories(buildReviewTree(sourceFiles)));
 	});
 
 	function commonDirectory(files: ProposalFileOperation[]): string[] {
@@ -155,48 +156,70 @@
 	});
 </script>
 
+{#snippet countPill(description: string, body: Snippet)}
+	<Tooltip.Root>
+		<Tooltip.Trigger>
+			{#snippet child({ props })}<span {...props} class="review-pill">{@render body()}</span>{/snippet}
+		</Tooltip.Trigger>
+		<Tooltip.Portal to="body">
+			<Tooltip.Content class="review-tooltip" side="top" sideOffset={7}>{description}</Tooltip.Content>
+		</Tooltip.Portal>
+	</Tooltip.Root>
+{/snippet}
+
+{#snippet notePill(noun: string, items: string[], warning: boolean)}
+	<Popover.Root>
+		<Popover.Trigger class={`review-pill review-note-pill${warning && items.length > 0 ? ' warning' : ''}`} disabled={items.length === 0}>
+			{items.length} {items.length === 1 ? noun : `${noun}s`}
+		</Popover.Trigger>
+		<Popover.Portal to="body">
+			<Popover.Content class="review-popover" side="top" align="end" sideOffset={8} collisionPadding={12}>
+				<ul>{#each items as item}<li>{item}</li>{/each}</ul>
+			</Popover.Content>
+		</Popover.Portal>
+	</Popover.Root>
+{/snippet}
+
 <section class="review-panel" aria-label="Source synchronization review">
 	{#if loading}
 		<div class="review-loading" aria-live="polite"><span></span><strong>RECONCILING PROJECT</strong><small>Inspecting changed specifications and current source…</small></div>
 	{:else if proposal.status === 'error' || proposal.status === 'stale'}
 		<div class="review-error" role="alert">
-			<span class="error-code">PROPOSAL / {proposal.status === 'stale' ? 'STALE' : 'INVALID'}</span>
-			<div class="error-glyph"><TriangleAlert size={25} strokeWidth={1.5} aria-hidden="true" /></div>
-			<h3>{proposal.title}</h3>
+			<h3><TriangleAlert class="error-glyph" size={19} strokeWidth={1.75} aria-hidden="true" />{proposal.title}</h3>
 			<p>{proposal.message}</p>
 			{#if proposal.status === 'stale'}<ul>{#each proposal.reasons as reason}<li>{reason}</li>{/each}</ul>{/if}
-			<small>HEAD {proposal.capturedHead.slice(0, 10)} · SOURCE FILES UNCHANGED</small>
+			<small>0 SOURCE FILES CHANGED</small>
 			{#if proposal.status === 'error' && proposal.retryable}<button onclick={onRetry}>TRY AGAIN</button>{/if}
 			{#if proposal.status === 'stale'}<button onclick={onReject}>DISMISS</button>{/if}
 		</div>
 	{:else}
-		<div class="review-files-and-diff" style={`grid-template-columns: ${reviewTreeWidth}px 5px minmax(0, 1fr)`}>
-			<nav class="affected-files" aria-label="Affected files">
-				<div class="file-operation-list">
+		<div class="review-files-and-diff" style={`grid-template-columns: ${reviewTreeWidth}px 0px minmax(0, 1fr)`}>
+			<nav class="affected-files sidebar" aria-label="Affected files">
+				<div class="file-tree">
 					{#each visibleReviewTree as node (node.path)}
 						<button
-							class:directory={node.type === 'directory'}
 							class:active={node.type === 'file' && selected?.id === node.file.id}
-							class="review-tree-row"
-							style={`--tree-depth: ${node.depth}`}
+							class="tree-row"
+							style={`--depth: ${node.depth}`}
+							title={node.path}
 							onclick={() => node.type === 'directory' ? toggleReviewDirectory(node.path) : selectReviewFile(node.file)}
 						>
-							{#if node.type === 'directory'}<ChevronRight class={`review-tree-chevron${expandedReviewPaths.has(node.path) ? ' expanded' : ''}`} size={11} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="review-tree-indent"></span><FileIcon class="tree-icon" size={12} strokeWidth={1.5} aria-hidden="true" />{/if}
-							<strong>{node.name}</strong>{#if node.type === 'file'}<small class={`operation-kind ${node.file.kind}`}>{node.file.kind.toUpperCase()}</small>{/if}
+							{#if node.type === 'directory'}<ChevronRight class={`tree-chevron${expandedReviewPaths.has(node.path) ? ' expanded' : ''}`} size={12} strokeWidth={1.5} aria-hidden="true" /><Folder class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{:else}<span class="tree-spacer"></span><FileIcon class="tree-icon" size={13} strokeWidth={1.5} aria-hidden="true" />{/if}
+							<span class="tree-name">{node.name}</span>{#if node.type === 'file'}<small class={`operation-kind ${node.file.kind}`}>{node.file.kind.toUpperCase()}</small>{/if}
 						</button>
 					{/each}
 				</div>
 			</nav>
 			<button
 				class:dragging={resizingReviewTree}
-				class="column-resize review-tree-resize"
+				class="column-resize navigator-resize review-tree-resize"
 				type="button"
 				aria-label="Resize review file tree"
 				title="Drag to resize review file tree"
 				onpointerdown={beginReviewTreeResize}
 				onkeydown={resizeReviewTreeWithKeyboard}
 				ondblclick={() => reviewTreeWidth = 180}
-			><span></span></button>
+			><span></span><ChevronsLeftRight class="resize-icon" size={16} strokeWidth={1.75} aria-hidden="true" /></button>
 
 			<section class="proposal-diff" aria-label="Selected file diff">
 				{#if selected}
@@ -219,27 +242,42 @@
 			</section>
 		</div>
 
-		<header class="review-panel-title">
-			<span>{proposal.operations.length} FILES CHANGED</span>
-			<div class="review-title-metrics"><i>+{additions}</i><b>−{deletions}</b><span>{proposal.usage.tokens.total.toLocaleString()} TOKENS</span><span>${proposal.usage.estimatedCostUsd.toFixed(4)}</span></div>
-		</header>
+		<div class="review-summary">
+			<header class="review-panel-title">
+				<Tooltip.Provider delayDuration={500}>
+					<div class="review-pills">
+					{#snippet fileCount()}<FileIcon size={13} strokeWidth={1.75} aria-hidden="true" />{sourceFiles.length}{/snippet}
+					{#snippet lineCount()}<i>+{additions}</i><b>−{deletions}</b>{/snippet}
+					{#snippet tokenCount()}<Coins size={13} strokeWidth={1.75} aria-hidden="true" />{proposal.usage.tokens.total.toLocaleString()}{/snippet}
+					{#snippet cost()}${proposal.usage.estimatedCostUsd.toFixed(4)}{/snippet}
+					{@render countPill(`${sourceFiles.length} source ${sourceFiles.length === 1 ? 'file' : 'files'} changed by this sync`, fileCount)}
+					{@render countPill(`${additions.toLocaleString()} ${additions === 1 ? 'line' : 'lines'} added and ${deletions.toLocaleString()} removed across the changed source files`, lineCount)}
+					{@render countPill(`${proposal.usage.tokens.total.toLocaleString()} tokens used by this sync (${proposal.usage.tokens.input.toLocaleString()} input, ${proposal.usage.tokens.output.toLocaleString()} output)`, tokenCount)}
+					{@render countPill('Estimated cost of this sync', cost)}
+					</div>
+				</Tooltip.Provider>
+				<div class="review-pills">
+					{@render notePill('assumption', proposal.assumptions, false)}
+					{@render notePill('warning', proposal.warnings, true)}
+				</div>
+			</header>
 
-		<div class="review-notes">
-			{#if failedHighlighting.length > 0}<section class="review-note"><h3>HIGHLIGHTING <span>{failedHighlighting.length}</span></h3><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></section>{/if}
-			<section class="review-note assumptions"><h3>ASSUMPTIONS</h3><ul>{#each proposal.assumptions as assumption}<li>{assumption}</li>{/each}</ul></section>
-			<section class="review-note"><h3>WARNINGS</h3><ul class="warnings">{#each proposal.warnings as warning}<li>{warning}</li>{/each}</ul></section>
+			{#if failedHighlighting.length > 0}
+				<div class="review-notes">
+					<section class="review-note"><h3>HIGHLIGHTING <span>{failedHighlighting.length}</span></h3><ul class="warnings">{#each failedHighlighting as result}<li><span>{result.specificationPath}: {result.message}</span><button onclick={() => onRetryHighlighting(result.specificationPath)}>RETRY</button></li>{/each}</ul></section>
+				</div>
+			{/if}
+
+			<footer class="review-footer">
+				<div class="commit-editor">
+					<input id="commit-message" aria-label="Commit message" placeholder="Commit message" bind:value={commitMessage} spellcheck="false" />
+					<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
+				</div>
+				<div class="commit-actions">
+					<button class="reject" onclick={onReject} disabled={loading}>Reject</button>
+					<button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'Committing…' : 'Commit'}</button>
+				</div>
+			</footer>
 		</div>
-
-		<footer class="review-footer">
-			<div class="commit-editor">
-				<label for="commit-message">COMMIT MESSAGE</label>
-				<input id="commit-message" bind:value={commitMessage} spellcheck="false" />
-				<textarea id="commit-description" aria-label="Commit description" bind:value={commitDescription} spellcheck="true" rows="3"></textarea>
-			</div>
-			<div class="commit-actions">
-				<button class="reject" onclick={onReject} disabled={loading}>REJECT</button>
-				<button class="approve" onclick={() => onApprove(commitMessage, commitDescription)} disabled={loading || !commitMessage.trim()}>{loading ? 'COMMITTING…' : 'COMMIT'}</button>
-			</div>
-		</footer>
 	{/if}
 </section>

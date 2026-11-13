@@ -123,6 +123,13 @@ async function promptWithTimeout(session: AgentSession, prompt: string): Promise
 	});
 	try { await Promise.race([session.prompt(prompt), timeout]); }
 	finally { if (timer) clearTimeout(timer); }
+	throwOnInferenceError(session);
+}
+
+function throwOnInferenceError(session: AgentSession): void {
+	const last = session.messages.findLast((message) => message.role === 'assistant');
+	if (last?.role !== 'assistant' || last.stopReason !== 'error') return;
+	throw new Error(`The model request failed: ${last.errorMessage ?? 'the provider returned an error without details.'}`);
 }
 
 export class HighlightingService {

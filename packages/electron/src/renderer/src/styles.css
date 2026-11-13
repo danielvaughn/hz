@@ -37,6 +37,11 @@
 * {
   box-sizing: border-box;
 }
+/* Every scrollbar is thin and dim by default, including the ones inside the code editors. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #34353b transparent;
+}
 html,
 body,
 #app {
@@ -82,8 +87,7 @@ button:focus-visible,
   display: grid;
   grid-template-columns: minmax(var(--traffic-light-inset), 1fr) auto minmax(var(--traffic-light-inset), 1fr);
   align-items: stretch;
-  border-bottom: 1px solid var(--line);
-  background: #0f1013;
+  background: #111215;
   -webkit-app-region: drag;
 }
 .titlebar button {
@@ -165,27 +169,34 @@ kbd {
   min-height: 0;
   background: #111214;
 }
-/* The sidebar resize handle is invisible until hovered, focused or dragged. */
-button.column-resize.navigator-resize {
-  background: #111214;
+/* The sidebar and editor resize handles are invisible until hovered, focused or dragged. */
+button.column-resize.navigator-resize,
+button.column-resize.editor-resize {
+  background: transparent;
 }
 /* Extends the grab area 4px past each side of the 5px strip without changing the layout. */
-button.navigator-resize::after {
+button.navigator-resize::after,
+button.editor-resize::after {
   position: absolute;
   inset: 0 -4px;
   content: "";
 }
 /* The line runs the full height of the handle, with a gap for the icon at its center. */
-button.navigator-resize span {
+button.navigator-resize span,
+button.editor-resize span {
   background: transparent;
   mask-image: linear-gradient(to bottom, #000 calc(50% - 14px), transparent calc(50% - 14px) calc(50% + 14px), #000 calc(50% + 14px));
 }
 button.navigator-resize:hover span,
+button.editor-resize:hover span,
 button.navigator-resize:focus-visible span,
-button.navigator-resize.dragging span {
+button.editor-resize:focus-visible span,
+button.navigator-resize.dragging span,
+button.editor-resize.dragging span {
   background: repeating-linear-gradient(to bottom, #55575e 0 4px, transparent 4px 8px);
 }
-button.navigator-resize .resize-icon {
+button.navigator-resize .resize-icon,
+button.editor-resize .resize-icon {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -194,8 +205,11 @@ button.navigator-resize .resize-icon {
   transform: translate(-50%, -50%);
 }
 button.navigator-resize:hover .resize-icon,
+button.editor-resize:hover .resize-icon,
 button.navigator-resize:focus-visible .resize-icon,
-button.navigator-resize.dragging .resize-icon {
+button.editor-resize:focus-visible .resize-icon,
+button.navigator-resize.dragging .resize-icon,
+button.editor-resize.dragging .resize-icon {
   opacity: 1;
 }
 .file-navigator {
@@ -218,7 +232,8 @@ button.navigator-resize.dragging .resize-icon {
   width: 100%;
   height: 27px;
   gap: 7px;
-  padding: 0 12px 0 calc(12px + var(--depth) * 14px);
+  /* The selected pill is the sidebar's visible edge, so it takes the column insets; the text sits 6px inside it. */
+  padding: 0 calc(var(--seam-inset) + 6px) 0 calc(var(--inset-start) + 6px + var(--depth) * 14px);
   border: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -240,7 +255,7 @@ button.navigator-resize.dragging .resize-icon {
 .tree-row.active::before {
   position: absolute;
   z-index: -1;
-  inset: 1px 6px;
+  inset: 1px var(--seam-inset) 1px var(--inset-start);
   border-radius: 5px;
   background: #2c2e33;
   content: "";
@@ -287,11 +302,27 @@ button.navigator-resize.dragging .resize-icon {
   min-height: 0;
   background: #111215;
 }
+/*
+ * Every vertical gap between columns is --column-gap wide: window edge to content, sidebar to
+ * editor, and editor to editor. The resize handles take no layout width; each sits centered in
+ * its gap, and the content on either side of a handle insets by half the gap (--seam-inset).
+ */
 .editor-columns {
+  --column-gap: 24px;
+  --seam-inset: calc(var(--column-gap) / 2);
+  --inset-start: var(--column-gap);
+  --inset-end: var(--column-gap);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   min-width: 0;
   min-height: 0;
+}
+.editor-columns:not(.files-only) > .editor-workspace:first-child {
+  --inset-end: var(--seam-inset);
+}
+.editor-columns:not(.files-only) > .editor-workspace:last-child,
+.navigator-resize + * {
+  --inset-start: var(--seam-inset);
 }
 .editor-workspace {
   display: grid;
@@ -303,8 +334,8 @@ button.navigator-resize.dragging .resize-icon {
   position: relative;
   /* Above the review and synchronization panels, which would otherwise cover half the sync button. */
   z-index: 5;
-  width: 5px;
-  min-width: 5px;
+  width: 0;
+  min-width: 0;
   min-height: 0;
 }
 button.column-resize {
@@ -315,6 +346,8 @@ button.column-resize {
   width: 5px;
   min-width: 5px;
   height: 100%;
+  /* The negative margins cancel the width, so the handle straddles its zero-width grid track. */
+  margin: 0 -2.5px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -338,33 +371,34 @@ button.column-resize {
 .divider-sync {
   position: absolute;
   z-index: 4;
-  top: 50%;
+  top: 0;
   left: 50%;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px 0 12px;
   border: 1px solid #3c3d43;
-  border-radius: 50%;
+  border-radius: 999px;
   background: #16171a;
   color: #696a70;
   cursor: default;
+  font: 500 11px/1 var(--font-display);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
   box-shadow: 0 0 0 5px #111215;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   transition: color 140ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
 }
 .divider-sync.available {
-  border-color: #3a5878;
-  background: #182029;
-  color: #7aace2;
+  border-color: var(--interactive);
+  background: var(--interactive);
+  color: #fff;
   cursor: pointer;
-  box-shadow: 0 0 0 5px #111215, 0 0 20px rgba(10, 132, 255, 0.1);
 }
 .divider-sync.available:hover:not(:disabled) {
-  border-color: #4974a1;
-  background: #1b2835;
-  color: #8abbf0;
+  border-color: #339aff;
+  background: #339aff;
 }
 .divider-sync:focus-visible {
   outline: 2px solid var(--accent);
@@ -1142,12 +1176,12 @@ button.column-resize {
   z-index: 4;
   grid-column: 1 / -1;
   display: grid;
-  grid-template-rows: minmax(220px, 1fr) auto auto auto;
+  grid-template-rows: minmax(220px, 1fr) auto;
   width: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #0f1013;
+  background: #111215;
   animation: review-enter 180ms ease-out both;
 }
 .synchronization-panel {
@@ -1212,12 +1246,10 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 .diff-totals b, .file-totals b { color: #d17d68; }
 .review-notes {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   border-top: 1px solid var(--line-soft);
-  background: #131417;
 }
 .review-note { min-width: 0; padding: 9px 18px 10px; }
-.review-note + .review-note { border-left: 1px solid var(--line-soft); }
 .review-note h3 {
 	margin: 0;
   color: #76777d;
@@ -1226,7 +1258,6 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 }
 .review-note h3 span { margin-left: 5px; color: #4e4f55; }
 .review-notes ul { margin: 9px 0 0; padding-left: 16px; color: #a0a1a7; font: var(--review-lower-font-size)/1.5 var(--font-mono); }
-.review-note.assumptions ul { padding-left: 0; }
 .review-notes .warnings { color: #ba8c72; }
 .review-notes .warnings li { margin-bottom: 5px; }
 .review-notes .warnings button {
@@ -1238,6 +1269,14 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   font: 700 var(--review-lower-font-size)/1.8 var(--font-mono);
   letter-spacing: .1em;
 }
+/* The pills, commit fields and actions sit together in one card below the diff. */
+.review-summary {
+  min-width: 0;
+  margin: 16px var(--inset-end) 16px var(--inset-start);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #17181b;
+}
 .review-files-and-diff {
   display: grid;
   min-height: 0;
@@ -1248,54 +1287,40 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  min-height: 42px;
-  padding: 0 15px;
-  border-top: 1px solid var(--line);
-  background: #141518;
+  min-height: 46px;
+  padding: 0 12px;
   color: #76777d;
   font: 700 var(--review-lower-font-size)/1 var(--font-mono);
   letter-spacing: 0.12em;
 }
-.review-title-metrics { display: flex; align-items: center; gap: 14px; color: #898a90; font-size: var(--review-lower-font-size); letter-spacing: 0.07em; }
-.review-title-metrics i,
-.review-title-metrics b { font-style: normal; font-weight: 750; }
-.review-title-metrics i { color: #8cae6a; }
-.review-title-metrics b { color: #d17d68; }
-.affected-files { min-width: 0; overflow: hidden; background: #0e0f12; }
+.review-pills { display: flex; align-items: center; gap: 6px; }
+/* Each count in the review header is a pill; its tooltip spells out what the number means. */
+.review-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; font-size: 12px; font-weight: 400; border: 1px solid var(--line); border-radius: 999px; color: #a2a3a9; letter-spacing: 0.04em; cursor: default; }
+.review-pill:has(> svg) { padding-left: 8px; }
+/* Assumptions and warnings are pills that open their list in a popover on click. */
+button.review-note-pill { background: transparent; font: inherit; font-size: 12px; font-weight: 400; cursor: pointer; transition: color 120ms ease, border-color 120ms ease, background 120ms ease; }
+button.review-note-pill:hover:not(:disabled),
+button.review-note-pill[data-state="open"] { border-color: #3d3e44; background: #1c1d21; color: var(--text); }
+button.review-note-pill.warning { border-color: #5a4437; color: #d2a184; }
+button.review-note-pill.warning:hover,
+button.review-note-pill.warning[data-state="open"] { border-color: #7a5a47; background: #221b17; color: #e2b295; }
+button.review-note-pill:disabled { color: #56575d; cursor: default; }
+.review-popover { z-index: 1000; width: min(420px, calc(100vw - 24px)); max-height: min(360px, 60vh); overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: #1b1c1f; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); color: var(--text); font: 500 12px/1.5 var(--font-display); outline: none; scrollbar-width: thin; scrollbar-color: #3a3b41 transparent; }
+.review-popover ul { display: grid; gap: 8px; margin: 0; padding-left: 16px; list-style: disc; }
+.review-popover li::marker { color: #5c5d63; }
+/* Matches the tooltips on the settings page. */
+.review-tooltip { z-index: 1000; max-width: 280px; padding: 8px 10px; border-radius: 3px; background: #232427; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38); color: var(--text); font: 500 12px/1.4 var(--font-display); }
+.review-pill i,
+.review-pill b { font-style: normal; font-weight: inherit; }
+.review-pill i { color: #8cae6a; }
+.review-pill b { color: #d17d68; }
+/* The review file tree reuses the sidebar tree styles; only the operation badge is its own. */
+.affected-files { min-width: 0; overflow: hidden; }
 .review-tree-resize { z-index: 1; }
-.file-operation-list { height: 100%; overflow: auto; padding: 5px 0 18px; }
-.review-tree-row {
-  --tree-depth: 0;
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  height: 31px;
-  padding: 0 11px 0 calc(11px + var(--tree-depth) * 14px);
-  border: 0;
-  background: transparent;
-  color: #919298;
-  cursor: pointer;
-  text-align: left;
-}
-.review-tree-row:hover { background: rgba(255, 255, 255, 0.025); }
-.review-tree-row.active { background: rgba(255, 255, 255, 0.083); }
-.review-tree-row strong { overflow: hidden; color: #c2c3c9; font: 550 11px/1 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-.review-tree-row .operation-kind { margin-left: auto; color: #76777d; font: 700 11px/1 var(--font-mono); letter-spacing: .08em; }
-.review-tree-row .operation-kind.create { color: #78986f; }
-.review-tree-row .operation-kind.delete { color: #ad746b; }
-.review-tree-row .operation-kind.rename { color: #7999aa; }
-.review-tree-row.directory strong { color: #a2a3a9; font-weight: 600; }
-.review-tree-chevron {
-  width: 10px;
-  flex: 0 0 auto;
-  color: #73747a;
-  transform: rotate(0deg);
-  transition: transform 140ms ease;
-}
-.review-tree-chevron.expanded { transform: rotate(90deg); }
-.review-tree-indent { width: 10px; flex: 0 0 auto; }
+.tree-row .operation-kind { flex: 0 0 auto; margin-left: auto; color: #76777d; font: 600 10px/1 var(--font-mono); letter-spacing: .08em; }
+.tree-row .operation-kind.create { color: #78986f; }
+.tree-row .operation-kind.delete { color: #ad746b; }
+.tree-row .operation-kind.rename { color: #7999aa; }
 .proposal-diff { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: #111215; }
 .proposal-diff > header {
   display: flex;
@@ -1303,15 +1328,14 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   justify-content: space-between;
   gap: 12px;
   min-height: 44px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--line-soft);
-  background: #141518;
+  padding: 7px calc(var(--inset-end) + 4px) 7px calc(var(--inset-start) + 4px);
 }
 .proposal-diff > header > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; min-width: 0; }
 .proposal-diff > header strong { overflow: hidden; color: #cdced4; font: 550 11px/1 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .proposal-diff > header small { grid-column: 1 / -1; color: #6f7076; font: 11px/1 var(--font-mono); }
 .diff-totals { display: flex; flex: 0 0 auto; gap: 8px; font: 700 11px/1 var(--font-mono); }
-.diff-lines { min-height: 0; overflow: auto; padding: 7px 0 30px; outline: none; scrollbar-width: thin; scrollbar-color: #34353b transparent; }
+/* The diff sits in a rounded bubble that hugs its lines, like the spec file, so line tints stop at its edge. */
+.diff-lines { align-self: start; min-height: 0; max-height: 100%; margin: 0 var(--inset-end) 0 var(--inset-start); overflow: auto; border-radius: 14px; background: #191a1d; outline: none; scrollbar-width: thin; scrollbar-color: #34353b transparent; }
 .diff-lines:focus-visible { box-shadow: inset 0 0 0 1px #334c66; }
 .diff-line { display: grid; grid-template-columns: 40px 40px max-content; min-width: 100%; min-height: 22px; color: #b6b7bd; font: 11px/22px var(--font-mono); }
 .diff-line > span { padding-right: 7px; border-right: 1px solid rgba(255,255,255,0.025); color: #505157; text-align: right; user-select: none; }
@@ -1328,41 +1352,40 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 9px 12px;
-  padding: 12px 13px 9px 17px;
-  border-top: 1px solid #3a3b41;
-  background: #141518;
+  padding: 4px 12px 12px 16px;
 }
 .commit-editor { display: grid; grid-template-columns: 1fr; gap: 6px; min-width: 0; }
-.commit-editor label { color: #7a7b81; font: 700 var(--review-lower-font-size)/1 var(--font-mono); letter-spacing: 0.12em; }
-.commit-editor label:not(:first-child) { margin-top: 3px; }
-.commit-editor label span { margin-left: 5px; color: #4e4f55; }
 .commit-editor input,
 .commit-editor textarea {
   width: 100%;
   min-width: 0;
-  padding: 0 9px;
-  border: 1px solid #3a3b41;
+  padding: 0;
+  border: 0;
   border-radius: 0;
   outline: none;
-  resize: vertical;
-  background: #0e0f12;
+  resize: none;
+  background: transparent;
   color: #c4c5cb;
-  font: var(--review-lower-font-size)/1.45 var(--font-mono);
+  font: 12px/1.45 var(--font-mono);
 }
 .commit-editor input { height: 31px; }
-.commit-editor textarea { min-height: 82px; max-height: 180px; padding-block: 7px; }
-.commit-editor input:focus,
-.commit-editor textarea:focus { box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.07); }
+.commit-editor textarea { height: 88px; padding-block: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3b41 transparent; }
+.commit-editor input::placeholder { color: #5c5d63; }
 .commit-actions { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 7px; max-width: 330px; }
-.commit-actions button { height: 34px; padding: 0 13px; border: 1px solid #414248; background: transparent; cursor: pointer; font: 700 var(--review-lower-font-size)/1 var(--font-mono); letter-spacing: 0.08em; }
-.commit-actions .reject { color: #c78a79; }
-.commit-actions .reject:hover { border-color: #8b5448; background: rgba(210, 123, 101, 0.07); }
-.commit-actions .approve { border-color: #324f6f; background: var(--accent-soft); color: #73a7df; }
+/* Commit uses the same vivid blue pill as Sync; Reject is a quiet outline that warms on hover. */
+.commit-actions button { display: flex; align-items: center; height: 28px; padding: 0 13px; border: 1px solid transparent; border-radius: 999px; cursor: pointer; font: 500 12px/1 var(--font-display); letter-spacing: 0.01em; white-space: nowrap; transition: color 140ms ease, border-color 140ms ease, background 140ms ease; }
+.commit-actions .approve { border-color: var(--interactive); background: var(--interactive); color: #fff; }
+.commit-actions .approve:hover:not(:disabled) { border-color: #339aff; background: #339aff; }
+.commit-actions .reject { border-color: #3c3d43; background: transparent; color: #a2a3a9; }
+.commit-actions .reject:hover:not(:disabled) { border-color: #ff453a; background: rgba(255, 69, 58, 0.12); color: #ff5a50; }
+.commit-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .commit-actions button:disabled { cursor: not-allowed; opacity: 0.38; }
 .review-error, .review-loading { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 34px; text-align: center; background: radial-gradient(circle at 50% 40%, rgba(210, 123, 101, 0.055), transparent 32%), #101114; }
-.error-code { color: var(--danger); font: 700 11px/1 var(--font-mono); letter-spacing: 0.15em; }
-.error-glyph { display: grid; place-items: center; width: 52px; height: 52px; margin: 25px 0 17px; border: 1px solid #70483f; color: #d68a75; font: 500 24px/1 var(--font-mono); transform: rotate(3deg); }
-.review-error h3 { margin: 0; color: #cfd0d6; font: 600 19px/1.2 var(--font-display); }
+/* The error block is centered in the panel; its contents are left-aligned within it. */
+.review-error { display: grid; grid-template-columns: fit-content(420px); place-content: center; justify-items: start; text-align: left; }
+/* The icon hangs in the left margin so the title stays flush with the text below it. */
+.error-glyph { position: absolute; top: 2px; right: 100%; margin-right: 9px; color: #ff453a; }
+.review-error h3 { position: relative; margin: 0; color: #cfd0d6; font: 600 19px/1.2 var(--font-display); }
 .review-error p { max-width: 420px; margin: 11px 0; color: #a0a1a7; font: 12px/1.55 var(--font-mono); }
 .review-error small { color: #68696f; font: 11px/1 var(--font-mono); letter-spacing: 0.08em; }
 .review-error button { height: 33px; margin-top: 21px; padding: 0 13px; border: 1px solid #325070; background: var(--accent-soft); color: #669dd8; cursor: pointer; font: 700 11px/1 var(--font-mono); letter-spacing: 0.1em; }
@@ -1461,39 +1484,35 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: #0d0e11;
+  background: #111215;
   scrollbar-width: thin;
   scrollbar-color: #34353b transparent;
 }
 .excerpt-files {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px 16px 48px;
+  gap: 16px;
+  padding: 16px var(--inset-end) 48px var(--inset-start);
 }
+/* Each mapped file is a borderless rounded bubble, like the spec file. */
 .excerpt-file {
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #111215;
+  border-radius: 14px;
+  background: #191a1d;
   overflow: hidden;
-  transition: border-color 160ms ease;
+  transition: box-shadow 160ms ease;
 }
+/* A file linked to the current spec selection gets a blue ring that takes no layout space. */
 .excerpt-file.linked {
-  border-color: rgba(10, 132, 255, 0.32);
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.32);
 }
 .excerpt-file > header {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: 34px;
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel-raised);
-}
-.excerpt-file.inactive > header {
-  border-bottom-color: var(--line-soft);
+  height: 40px;
+  padding: 0 8px 0 14px;
 }
 .excerpt-file-icon {
   flex: 0 0 auto;
@@ -1517,26 +1536,25 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 }
 .excerpt-tag {
   flex: 0 0 auto;
-  padding: 3px 6px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 999px;
   color: var(--text-secondary);
   font: 10.5px/1 var(--font-display);
 }
 .excerpt-open {
   flex: 0 0 auto;
   height: 24px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
   font: 500 11px/1 var(--font-display);
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
 }
 .excerpt-open:hover {
-  border-color: var(--line);
-  background: var(--panel-hover);
+  background: #26272b;
   color: var(--text);
 }
 .excerpt-file.dimmed .excerpt-viewer {
@@ -1548,14 +1566,14 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 }
 .excerpt-note {
   margin: 0;
-  padding: 10px 12px;
+  padding: 0 14px 14px;
   color: var(--text-muted);
   font: 12px/1.5 var(--font-display);
 }
 .excerpt-loading {
   display: grid;
   gap: 8px;
-  padding: 14px 12px;
+  padding: 4px 14px 16px;
 }
 .excerpt-loading span {
   height: 8px;
@@ -1605,7 +1623,7 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
   flex: 0 1 auto;
   flex-direction: column;
   height: auto;
-  margin: 16px;
+  margin: 16px var(--inset-end) 16px var(--inset-start);
   overflow: hidden;
   border-radius: 14px;
   background: #191a1d;

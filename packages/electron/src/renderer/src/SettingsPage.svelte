@@ -74,7 +74,7 @@
 			<section class="settings-section" aria-labelledby="connections-title">
 				<header>
 					<h2 id="connections-title">Connections</h2>
-					<p>Providers available to Huzzah through environment variables.</p>
+					<p>Providers available to Huzzah through environment variables or pi's models.json.</p>
 				</header>
 
 				{#if settingsState?.connections.length}

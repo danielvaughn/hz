@@ -166,6 +166,8 @@
 	});
 	// Files fills the window like a plain editor. Review still needs the spec beside it.
 	let filesOnly = $derived(sourceView === 'files' && !reviewProposal && !loadingReview);
+	// The view is locked while a proposal is being prepared or reviewed, but not by an error.
+	let viewToggleLocked = $derived(loadingReview || reviewProposal?.status === 'ready');
 	let unsavedSourcePaths = $derived(new Set(editorPanes[1].tabs.filter(hasUnsavedChanges).map((tab) => tab.path)));
 
 	$effect(() => {
@@ -190,6 +192,8 @@
 	}
 
 	function setSourceView(view: 'spec' | 'files'): void {
+		// A failed or stale proposal has nothing to review; changing views dismisses it.
+		if (reviewProposal && reviewProposal.status !== 'ready') void rejectReview();
 		if (view === 'files' && sourceView !== 'files') rightNavigatorVisible = true;
 		sourceView = view;
 		activePaneIndex = view === 'files' ? 1 : 0;
@@ -1299,6 +1303,8 @@
 			if (event.key === 'Escape' && newFileOpen) { newFileOpen = false; return; }
 			if (event.key === 'Escape' && newFolderOpen) { newFolderOpen = false; return; }
 			if (event.key === 'Escape' && renameFileOpen) { renameFileOpen = false; return; }
+			// Escape closes an open assumptions or warnings popover first; it must not also reject the review.
+			if (event.key === 'Escape' && document.querySelector('.review-popover')) return;
 			if (event.key === 'Escape' && reviewProposal) { void rejectReview(); return; }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void chooseRepository(); }
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w' && activePath) { event.preventDefault(); void closeTab(new MouseEvent('click'), activePath, activePaneIndex); }
@@ -1344,8 +1350,8 @@
 			</button>
 			{#if !needsInitialization}
 				<div class="source-view-toggle" role="group" aria-label="Workspace view">
-					<button type="button" aria-pressed={sourceView === 'spec'} title="View the code through your spec" disabled={!!reviewProposal || loadingReview} onclick={() => setSourceView('spec')}>Spec</button>
-					<button type="button" aria-pressed={sourceView === 'files'} title="Browse and edit the files on disk directly" disabled={!!reviewProposal || loadingReview} onclick={() => setSourceView('files')}>Files</button>
+					<button type="button" aria-pressed={sourceView === 'spec'} title="View the code through your spec" disabled={viewToggleLocked} onclick={() => setSourceView('spec')}>Spec</button>
+					<button type="button" aria-pressed={sourceView === 'files'} title="Browse and edit the files on disk directly" disabled={viewToggleLocked} onclick={() => setSourceView('files')}>Files</button>
 				</div>
 			{/if}
 		</header>
@@ -1357,11 +1363,11 @@
 	{:else if repositoryState.status === 'ready' && repository}
 		<div class="workspace">
 			<!-- The spec pane stays mounted while hidden so its cursor and undo history survive. -->
-			<div class="editor-columns" class:files-only={filesOnly} style={`grid-template-columns: ${filesOnly ? 'minmax(0, 1fr)' : `minmax(0, ${editorSplit}fr) 5px minmax(0, ${100 - editorSplit}fr)`}`}>
+			<div class="editor-columns" class:files-only={filesOnly} style={`grid-template-columns: ${filesOnly ? 'minmax(0, 1fr)' : `minmax(0, ${editorSplit}fr) 0px minmax(0, ${100 - editorSplit}fr)`}`}>
 				{#each editorPanes as pane, editorIndex}
 					{@const activeTab = activeTabFor(pane)}
 					{@const displayedTree = displayedTreeFor(editorIndex)}
-					<div class:active={activePaneIndex === editorIndex} class:hidden-pane={filesOnly && editorIndex === 0} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || (rightNavigatorVisible && sourceView === 'files') ? `${navigatorWidths[editorIndex]}px 5px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => { if (editorIndex === 0 || sourceView === 'files') activePaneIndex = editorIndex; }}>
+					<div class:active={activePaneIndex === editorIndex} class:hidden-pane={filesOnly && editorIndex === 0} class="editor-workspace" style={`grid-template-columns: ${editorIndex === 0 || (rightNavigatorVisible && sourceView === 'files') ? `${navigatorWidths[editorIndex]}px 0px ` : ''}minmax(0, 1fr)`} role="group" aria-label={`${editorIndex === 0 ? 'Left' : 'Right'} editor workspace`} onpointerdown={() => { if (editorIndex === 0 || sourceView === 'files') activePaneIndex = editorIndex; }}>
 						{#if editorIndex === 1 && loadingReview && reviewProposal === null}
 							<section class="synchronization-panel" aria-label="Synchronization in progress">
 								<div class="synchronization-sequence" role="status" aria-live="polite" aria-busy="true">
@@ -1481,8 +1487,8 @@
 								onpointerdown={beginEditorResize}
 								onkeydown={resizeEditorsWithKeyboard}
 								ondblclick={() => editorSplit = 50}
-							><span></span></button>
-							{#if canSync}
+							><span></span><ChevronsLeftRight class="resize-icon" size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+							{#if canSync && !reviewProposal}
 								<button
 									class="divider-sync available"
 									type="button"
@@ -1490,7 +1496,7 @@
 									title={`Review and synchronize changes (${synchronizationShortcut})`}
 									onclick={() => openReview()}
 									disabled={loadingReview}
-								><ChevronsRight size={17} strokeWidth={1.75} aria-hidden="true" /></button>
+								><span>Sync</span><ChevronsRight size={14} strokeWidth={1.75} aria-hidden="true" /></button>
 							{/if}
 						</div>
 					{/if}
