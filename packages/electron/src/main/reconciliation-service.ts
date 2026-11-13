@@ -125,8 +125,31 @@ type ActiveProposal = {
 	reviewBasePath: string;
 	snapshot: ReconciliationSnapshot;
 	proposal: ReconciliationProposal;
-	rollbackOriginals?: Map<string, { exists: boolean; mode?: number }>;
-	transactionTemps?: Set<string>;
+	phase: ProposalPhase;
+};
+
+// What a prepared proposal is doing. The phases that carry `settled` write to disk and
+// must not be interrupted; `settled` resolves once the proposal is ready again or gone.
+type ProposalPhase =
+	| { kind: 'ready' }
+	// Waiting on the model. Rejecting the proposal abandons the refresh.
+	| { kind: 'generating-highlighting' }
+	// Brief local writes into the proposal workspace. Rejection waits for them.
+	| { kind: 'applying-highlighting'; settled: Promise<void> }
+	// The commit transaction. Rejection is refused.
+	| { kind: 'approving'; settled: Promise<void> };
+
+type UninterruptiblePhase = Extract<ProposalPhase, { settled: Promise<void> }>['kind'];
+
+// What the service is doing for one repository. A repository without an entry is idle.
+type RepositoryActivity =
+	| { kind: 'generating' }
+	| { kind: 'mapping' }
+	| { kind: 'proposed'; proposal: ActiveProposal };
+
+type ApprovalTransaction = {
+	originals: Map<string, { exists: boolean; mode?: number }>;
+	temporaries: Set<string>;
 };
 
 type PersistedProposal = {
@@ -547,9 +570,8 @@ export class AgentMappingRunner implements MappingRunner {
 }
 
 export class ReconciliationService {
-	private readonly active = new Map<string, ActiveProposal>();
-	private readonly pending = new Set<string>();
-	private readonly mappingRuns = new Set<string>();
+	private readonly activity = new Map<string, RepositoryActivity>();
+	// Bumped by rejectAll. Work that awaits the model compares it afterwards to learn it was cancelled.
 	private generation = 0;
 	private readonly runner: ReconciliationRunner;
 	private readonly temporaryParent: string;
@@ -579,11 +601,15 @@ export class ReconciliationService {
 		specDirectory: string,
 		specificationPath: string
 	): Promise<RegenerateMappingsResult> {
-		if (this.hasActiveSynchronization(repositoryPath) || this.mappingRuns.has(repositoryPath)) {
-			throw new Error('Finish or reject the current synchronization before regenerating mappings.');
+		const current = this.activity.get(repositoryPath);
+		if (current) {
+			throw new Error(current.kind === 'mapping'
+				? 'Mappings are already being regenerated.'
+				: 'Finish or reject the current synchronization before regenerating mappings.');
 		}
 		const generation = this.generation;
-		this.mappingRuns.add(repositoryPath);
+		const run: RepositoryActivity = { kind: 'mapping' };
+		this.activity.set(repositoryPath, run);
 		try {
 			const normalizedPath = normalizePath(specificationPath);
 			if (normalizedPath !== specificationPath || !normalizedPath.startsWith(`${specDirectory}/`) || !normalizedPath.endsWith('.hz')) {
@@ -595,7 +621,7 @@ export class ReconciliationService {
 			const specificationHash = hashGeneratedText(specification);
 			const sourceHashes = await this.captureMappingSourceHashes(repositoryPath, specDirectory);
 			const generated = await this.mappingRunner.run(repositoryPath, specificationPath, specification);
-			if (generation !== this.generation || this.hasActiveSynchronization(repositoryPath)) {
+			if (generation !== this.generation) {
 				throw new Error('Mapping regeneration was cancelled. No mappings were changed.');
 			}
 			const currentSpecification = new TextDecoder('utf-8', { fatal: true }).decode(
@@ -633,12 +659,36 @@ export class ReconciliationService {
 			);
 			return { metadata, model: generated.model, usage: generated.usage };
 		} finally {
-			this.mappingRuns.delete(repositoryPath);
+			if (this.activity.get(repositoryPath) === run) this.activity.delete(repositoryPath);
 		}
 	}
 
 	hasActiveSynchronization(repositoryPath: string): boolean {
-		return this.pending.size > 0 || [...this.active.values()].some((proposal) => proposal.repositoryPath === repositoryPath);
+		const kind = this.activity.get(repositoryPath)?.kind;
+		return kind === 'generating' || kind === 'proposed';
+	}
+
+	private proposalFor(repositoryPath: string, proposalId: string): ActiveProposal | undefined {
+		const current = this.activity.get(repositoryPath);
+		return current?.kind === 'proposed' && current.proposal.proposal.id === proposalId ? current.proposal : undefined;
+	}
+
+	private assertReady(active: ActiveProposal): void {
+		if (active.phase.kind === 'ready') return;
+		throw new Error(active.phase.kind === 'approving'
+			? 'This proposal is already being committed.'
+			: 'Wait for proposal highlighting to finish.');
+	}
+
+	private async uninterruptible<T>(active: ActiveProposal, kind: UninterruptiblePhase, work: () => Promise<T>): Promise<T> {
+		let settle!: () => void;
+		active.phase = { kind, settled: new Promise<void>((resolve) => { settle = resolve; }) };
+		try {
+			return await work();
+		} finally {
+			active.phase = { kind: 'ready' };
+			settle();
+		}
 	}
 
 	private async captureMappingSourceHashes(repositoryPath: string, specDirectory: string): Promise<Map<string, string>> {
@@ -682,19 +732,24 @@ export class ReconciliationService {
 		specDirectory: string,
 		changes: SpecificationChange[]
 	): Promise<ReconciliationProposal> {
-		if (this.mappingRuns.has(repositoryPath)) {
+		if (this.activity.get(repositoryPath)?.kind === 'mapping') {
 			throw new Error('Wait for mapping regeneration to finish before starting synchronization.');
 		}
 		await this.rejectAll();
+		if (this.activity.has(repositoryPath)) {
+			throw new Error('Another operation started for this project. Try synchronizing again.');
+		}
 		const generation = this.generation;
-		await mkdir(this.temporaryParent, { recursive: true });
-		const root = await mkdtemp(join(this.temporaryParent, PROPOSAL_DIRECTORY_PREFIX));
-		this.pending.add(root);
-		const baselinePath = join(root, 'baseline');
-		const workspacePath = join(root, 'workspace');
-		const reviewBasePath = join(root, 'head');
-		await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
+		const run: RepositoryActivity = { kind: 'generating' };
+		this.activity.set(repositoryPath, run);
+		let root = '';
 		try {
+			await mkdir(this.temporaryParent, { recursive: true });
+			root = await mkdtemp(join(this.temporaryParent, PROPOSAL_DIRECTORY_PREFIX));
+			const baselinePath = join(root, 'baseline');
+			const workspacePath = join(root, 'workspace');
+			const reviewBasePath = join(root, 'head');
+			await Promise.all([mkdir(baselinePath), mkdir(workspacePath), mkdir(reviewBasePath)]);
 			const snapshot = await this.captureSnapshot(repositoryPath, head, specDirectory, changes, baselinePath, workspacePath);
 			const highlightingPromise = this.generateHighlighting(repositoryPath, workspacePath, changes);
 			const [generated, highlighting] = await Promise.all([
@@ -754,14 +809,18 @@ export class ReconciliationService {
 				highlighting
 			};
 			await this.captureRelevantHashes(repositoryPath, snapshot, proposal);
-			this.pending.delete(root);
-			const active = { repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal };
+			const active: ActiveProposal = {
+				repositoryPath, root, head, baselinePath, workspacePath, reviewBasePath, snapshot, proposal,
+				phase: { kind: 'ready' }
+			};
 			await this.persistProposal(active);
-			this.active.set(id, active);
+			// A cancellation that arrived during the local work above already removed the directory.
+			if (generation !== this.generation) throw new Error('Synchronization was cancelled.');
+			this.activity.set(repositoryPath, { kind: 'proposed', proposal: active });
 			return proposal;
 		} catch (error) {
-			this.pending.delete(root);
-			await rm(root, { recursive: true, force: true });
+			if (this.activity.get(repositoryPath) === run) this.activity.delete(repositoryPath);
+			if (root) await rm(root, { recursive: true, force: true });
 			throw error;
 		}
 	}
@@ -772,17 +831,24 @@ export class ReconciliationService {
 		commitMessage = '',
 		commitDescription = ''
 	): Promise<ApproveSynchronizationResult> {
-		const active = this.active.get(proposalId);
-		if (!active || active.repositoryPath !== repositoryPath) {
-			throw new Error('The reconciliation proposal is no longer available.');
-		}
+		const active = this.proposalFor(repositoryPath, proposalId);
+		if (!active) throw new Error('The reconciliation proposal is no longer available.');
+		this.assertReady(active);
 		const subject = commitMessage.trim();
 		if (!subject) throw new Error('A commit message is required.');
 		if (subject.includes('\n') || subject.includes('\r')) throw new Error('The commit subject must be a single line.');
 		if (Buffer.byteLength(subject) > 512 || Buffer.byteLength(commitDescription) > 64 * 1024) {
 			throw new Error('The commit message is too large.');
 		}
+		return this.uninterruptible(active, 'approving', () => this.commitProposal(active, subject, commitDescription));
+	}
 
+	private async commitProposal(
+		active: ActiveProposal,
+		subject: string,
+		commitDescription: string
+	): Promise<ApproveSynchronizationResult> {
+		const repositoryPath = active.repositoryPath;
 		const paths = this.synchronizedPaths(active);
 		const relevantPaths = this.relevantPaths(active, paths);
 		const staleReasons = await this.stalenessReasons(active, relevantPaths);
@@ -795,24 +861,27 @@ export class ReconciliationService {
 		const finalStaleReasons = await this.stalenessReasons(active, relevantPaths);
 		if (finalStaleReasons.length > 0) return this.staleResult(active, finalStaleReasons);
 
-		let refUpdated = false;
+		// How far the transaction got, which is exactly what a rollback has to undo.
+		let stage: 'applying-files' | 'index-backed-up' | 'ref-updated' = 'applying-files';
 		let liveIndexPath = '';
 		const indexBackupPath = join(active.root, 'live-index-backup');
+		const transaction: ApprovalTransaction = { originals: new Map(), temporaries: new Set() };
 		try {
-			await this.applyReviewedPaths(active, paths);
+			await this.applyReviewedPaths(active, paths, transaction);
 			liveIndexPath = resolve(repositoryPath, (await this.git(repositoryPath, ['rev-parse', '--git-path', 'index'])).trim());
 			await copyFile(liveIndexPath, indexBackupPath);
+			stage = 'index-backed-up';
 			await this.approvalHooks.beforeRefUpdate?.();
 			await this.git(repositoryPath, ['update-ref', ref, commit, active.head]);
-			refUpdated = true;
+			stage = 'ref-updated';
 			await this.git(repositoryPath, ['reset', '--quiet', commit, '--', ...paths]);
 			await this.approvalHooks.afterRefUpdate?.();
 		} catch (error) {
 			let rollbackError: unknown;
 			try {
-				if (refUpdated) await this.git(repositoryPath, ['update-ref', ref, active.head, commit]);
-				if (liveIndexPath) await copyFile(indexBackupPath, liveIndexPath);
-				await this.rollbackReviewedPaths(active, paths);
+				if (stage === 'ref-updated') await this.git(repositoryPath, ['update-ref', ref, active.head, commit]);
+				if (stage !== 'applying-files') await copyFile(indexBackupPath, liveIndexPath);
+				await this.rollbackReviewedPaths(active, paths, transaction);
 			} catch (failure) {
 				rollbackError = failure;
 			}
@@ -822,7 +891,7 @@ export class ReconciliationService {
 			throw error;
 		}
 
-		this.active.delete(proposalId);
+		this.activity.delete(repositoryPath);
 		await rm(active.root, { recursive: true, force: true }).catch(() => undefined);
 		return { status: 'committed', commit };
 	}
@@ -1011,13 +1080,11 @@ export class ReconciliationService {
 		return [...new Set(reasons)];
 	}
 
-	private async applyReviewedPaths(active: ActiveProposal, paths: string[]): Promise<void> {
+	private async applyReviewedPaths(active: ActiveProposal, paths: string[], transaction: ApprovalTransaction): Promise<void> {
 		const backupRoot = join(active.root, 'approval-backup');
 		await rm(backupRoot, { recursive: true, force: true });
 		await mkdir(backupRoot);
-		const originals = new Map<string, { exists: boolean; mode?: number }>();
-		active.rollbackOriginals = originals;
-		active.transactionTemps = new Set();
+		const originals = transaction.originals;
 		const prepared = new Map<string, string>();
 		const reviewedModes = new Map<string, number>();
 
@@ -1060,7 +1127,7 @@ export class ReconciliationService {
 				await copyFile(resolveInside(active.workspacePath, path), temporary);
 				await chmod(temporary, reviewedMode);
 				prepared.set(path, temporary);
-				active.transactionTemps.add(temporary);
+				transaction.temporaries.add(temporary);
 			}
 		}
 
@@ -1069,7 +1136,7 @@ export class ReconciliationService {
 			const temporary = prepared.get(path);
 			if (temporary) {
 				await rename(temporary, target);
-				active.transactionTemps.delete(temporary);
+				transaction.temporaries.delete(temporary);
 			}
 			else await unlink(target).catch((error: NodeJS.ErrnoException) => {
 				if (error.code !== 'ENOENT') throw error;
@@ -1077,10 +1144,9 @@ export class ReconciliationService {
 		}
 	}
 
-	private async rollbackReviewedPaths(active: ActiveProposal, paths: string[]): Promise<void> {
-		const originals = active.rollbackOriginals;
-		if (!originals) return;
-		for (const temporary of active.transactionTemps ?? []) {
+	private async rollbackReviewedPaths(active: ActiveProposal, paths: string[], transaction: ApprovalTransaction): Promise<void> {
+		const originals = transaction.originals;
+		for (const temporary of transaction.temporaries) {
 			await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
 				if (error.code !== 'ENOENT') throw error;
 			});
@@ -1102,26 +1168,55 @@ export class ReconciliationService {
 			if (original.mode !== undefined) await chmod(temporary, original.mode);
 			await rename(temporary, target);
 		}
-		active.rollbackOriginals = undefined;
-		active.transactionTemps = undefined;
 	}
 
 	async reject(repositoryPath: string, proposalId: string): Promise<void> {
-		const proposal = this.active.get(proposalId);
-		if (!proposal || proposal.repositoryPath !== repositoryPath) return;
-		this.active.delete(proposalId);
-		await rm(proposal.root, { recursive: true, force: true });
+		for (;;) {
+			const active = this.proposalFor(repositoryPath, proposalId);
+			if (!active) return;
+			if (active.phase.kind === 'approving') {
+				throw new Error('This proposal is being committed and can no longer be rejected.');
+			}
+			if (active.phase.kind === 'applying-highlighting') {
+				await active.phase.settled;
+				continue;
+			}
+			this.activity.delete(repositoryPath);
+			await rm(active.root, { recursive: true, force: true });
+			return;
+		}
 	}
 
 	async retryHighlighting(repositoryPath: string, proposalId: string, specificationPath: string): Promise<ReconciliationProposal> {
-		const active = this.active.get(proposalId);
-		if (!active || active.repositoryPath !== repositoryPath) throw new Error('The reconciliation proposal is no longer available.');
+		const active = this.proposalFor(repositoryPath, proposalId);
+		if (!active) throw new Error('The reconciliation proposal is no longer available.');
+		this.assertReady(active);
 		const status = active.proposal.highlighting.find((result) => result.specificationPath === specificationPath);
 		if (!status || status.status !== 'error') throw new Error('That specification does not have failed proposal highlighting.');
-		const text = new TextDecoder('utf-8', { fatal: true }).decode(
-			await readFile(resolveInside(active.workspacePath, specificationPath))
-		);
-		const generated = await this.highlighter.generate(text, active.repositoryPath);
+		active.phase = { kind: 'generating-highlighting' };
+		let generated: GeneratedHighlighting;
+		try {
+			const text = new TextDecoder('utf-8', { fatal: true }).decode(
+				await readFile(resolveInside(active.workspacePath, specificationPath))
+			);
+			generated = await this.highlighter.generate(text, active.repositoryPath);
+		} catch (error) {
+			active.phase = { kind: 'ready' };
+			throw error;
+		}
+		// The proposal may have been rejected while the model was working.
+		if (this.proposalFor(repositoryPath, proposalId) !== active) {
+			throw new Error('The reconciliation proposal is no longer available.');
+		}
+		return this.uninterruptible(active, 'applying-highlighting', () =>
+			this.applyRetriedHighlighting(active, specificationPath, generated));
+	}
+
+	private async applyRetriedHighlighting(
+		active: ActiveProposal,
+		specificationPath: string,
+		generated: GeneratedHighlighting
+	): Promise<ReconciliationProposal> {
 		await persistGeneratedHighlighting(active.workspacePath, specificationPath, generated.marks);
 		const artifactPath = generatedArtifactPath(specificationPath);
 		const retained = active.proposal.operations.filter((operation) => operation.path !== artifactPath);
@@ -1158,19 +1253,29 @@ export class ReconciliationService {
 	}
 
 	async getActiveProposal(repositoryPath: string): Promise<ReviewProposal | null> {
-		let active = [...this.active.values()].find((candidate) => candidate.repositoryPath === repositoryPath);
-		if (!active) active = await this.restoreProposal(repositoryPath);
+		const current = this.activity.get(repositoryPath);
+		// Only an idle repository can have a proposal left on disk by an earlier session.
+		const active = current?.kind === 'proposed' ? current.proposal
+			: current ? undefined : await this.restoreProposal(repositoryPath);
 		if (!active) return null;
 		const reasons = await this.stalenessReasons(active, this.relevantPaths(active, this.synchronizedPaths(active)));
 		return reasons.length > 0 ? this.staleResult(active, reasons) : active.proposal;
 	}
 
 	async rejectAll(): Promise<void> {
+		// Cancels generation and mapping runs now; each notices once its model call returns.
 		this.generation += 1;
-		const proposals = [...this.active.values()];
-		const pending = [...this.pending];
-		this.active.clear();
-		this.pending.clear();
+		const settling = [...this.activity.values()].flatMap((current) =>
+			current.kind === 'proposed' && 'settled' in current.proposal.phase ? [current.proposal.phase.settled] : []);
+		// An approval either commits, which removes its proposal, or rolls back to ready.
+		if (settling.length > 0) await Promise.all(settling);
+		const proposals: ActiveProposal[] = [];
+		for (const [repositoryPath, current] of this.activity) {
+			// A mapping run holds its entry until it stops, so nothing starts beside it.
+			if (current.kind === 'mapping') continue;
+			if (current.kind === 'proposed') proposals.push(current.proposal);
+			this.activity.delete(repositoryPath);
+		}
 		let persisted: string[] = [];
 		try {
 			persisted = (await readdir(this.temporaryParent, { withFileTypes: true }))
@@ -1179,11 +1284,9 @@ export class ReconciliationService {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 		}
-		await Promise.all([
-			...proposals.map((proposal) => rm(proposal.root, { recursive: true, force: true })),
-			...pending.map((root) => rm(root, { recursive: true, force: true })),
-			...persisted.map((root) => rm(root, { recursive: true, force: true }))
-		]);
+		// The listing also covers directories of cancelled generations and earlier sessions.
+		const roots = new Set([...proposals.map((proposal) => proposal.root), ...persisted]);
+		await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })));
 	}
 
 	private async persistProposal(active: ActiveProposal): Promise<void> {
@@ -1224,9 +1327,13 @@ export class ReconciliationService {
 					workspacePath: join(root, 'workspace'),
 					reviewBasePath: join(root, 'head'),
 					snapshot: value.snapshot as ReconciliationSnapshot,
-					proposal: value.proposal as ReconciliationProposal
+					proposal: value.proposal as ReconciliationProposal,
+					phase: { kind: 'ready' }
 				};
-				this.active.set(active.proposal.id, active);
+				// Something else may have claimed the repository while the manifest was being read.
+				const current = this.activity.get(repositoryPath);
+				if (current) return current.kind === 'proposed' ? current.proposal : undefined;
+				this.activity.set(repositoryPath, { kind: 'proposed', proposal: active });
 				return active;
 			} catch {
 				// Ignore incomplete proposal directories left by an interrupted generation.

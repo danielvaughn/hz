@@ -592,6 +592,132 @@ test('rolls back reviewed files and the ref when approval fails', async () => {
 	}
 });
 
+test('refuses to reject, re-approve, or refresh a proposal while it is being committed', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n");
+		let proposalId = '';
+		let closing: Promise<void> | undefined;
+		const service: ReconciliationService = new ReconciliationService(
+			new StubRunner(readyResult()),
+			fixture.proposals,
+			'git',
+			highlighter,
+			{
+				beforeRefUpdate: async () => {
+					await assert.rejects(service.reject(fixture.repository, proposalId), /being committed/);
+					await assert.rejects(service.approve(fixture.repository, proposalId, 'Again'), /already being committed/);
+					await assert.rejects(
+						service.retryHighlighting(fixture.repository, proposalId, 'hz/change.hz'),
+						/already being committed/
+					);
+					// Closing the project mid-commit has to wait for the transaction rather than delete its backups.
+					closing = service.rejectAll();
+				}
+			}
+		);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		proposalId = proposal.id;
+		const result = await service.approve(fixture.repository, proposal.id, proposal.commitMessage);
+		assert.equal(result.status, 'committed');
+		assert.ok(closing);
+		await closing;
+		assert.notEqual((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");
+		assert.equal(service.hasActiveSynchronization(fixture.repository), false);
+		assert.deepEqual(await readdir(fixture.proposals), []);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('returns a rolled-back proposal to ready so it can be committed again', async () => {
+	const fixture = await repositoryFixture();
+	try {
+		await writeFile(join(fixture.repository, 'src/keep.ts'), "export const value = 'original';\n");
+		let failures = 0;
+		const service = new ReconciliationService(
+			new StubRunner(readyResult()),
+			fixture.proposals,
+			'git',
+			highlighter,
+			{ afterRefUpdate: () => { if (failures++ === 0) throw new Error('injected approval failure'); } }
+		);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		await assert.rejects(
+			service.approve(fixture.repository, proposal.id, proposal.commitMessage),
+			/injected approval failure/
+		);
+		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
+		assert.equal(service.hasActiveSynchronization(fixture.repository), true);
+
+		const result = await service.approve(fixture.repository, proposal.id, proposal.commitMessage);
+		assert.equal(result.status, 'committed');
+		assert.equal(await readFile(join(fixture.repository, 'src/keep.ts'), 'utf8'), "export const value = 'manual-and-synced';\n");
+		assert.deepEqual(await readdir(fixture.proposals), []);
+	} finally {
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
+test('rejecting a proposal abandons an in-flight highlighting retry', async () => {
+	const fixture = await repositoryFixture();
+	let attempts = 0;
+	let markStarted: (() => void) | undefined;
+	const started = new Promise<void>((resolve) => { markStarted = resolve; });
+	let release: (() => void) | undefined;
+	const released = new Promise<void>((resolve) => { release = resolve; });
+	const slowHighlighter = {
+		async generate(text: string) {
+			attempts += 1;
+			if (attempts === 1) throw new Error('temporary highlighting failure');
+			markStarted?.();
+			await released;
+			return highlighter.generate(text);
+		}
+	};
+	try {
+		const service = new ReconciliationService(new StubRunner(readyResult()), fixture.proposals, 'git', slowHighlighter);
+		const proposal = await service.createProposal(
+			fixture.repository,
+			fixture.head,
+			'hz',
+			[{ kind: 'modified', path: 'hz/change.hz' }]
+		);
+		const retry = service.retryHighlighting(fixture.repository, proposal.id, 'hz/change.hz');
+		const retryOutcome = assert.rejects(retry, /no longer available/);
+		await started;
+		await assert.rejects(
+			service.approve(fixture.repository, proposal.id, proposal.commitMessage),
+			/highlighting to finish/
+		);
+		await assert.rejects(
+			service.retryHighlighting(fixture.repository, proposal.id, 'hz/change.hz'),
+			/highlighting to finish/
+		);
+		await service.reject(fixture.repository, proposal.id);
+		assert.deepEqual(await readdir(fixture.proposals), []);
+		release?.();
+		await retryOutcome;
+		assert.deepEqual(await readdir(fixture.proposals), []);
+		assert.equal(service.hasActiveSynchronization(fixture.repository), false);
+		assert.equal((await git(fixture.repository, 'rev-parse', 'HEAD')).trim(), fixture.head);
+	} finally {
+		release?.();
+		await rm(fixture.root, { recursive: true, force: true });
+	}
+});
+
 test('rejects protected and ignored model operations without touching the repository', async () => {
 	const fixture = await repositoryFixture();
 	try {
@@ -651,7 +777,14 @@ test('rejectAll cancels an in-flight proposal and removes its workspace', async 
 			[{ kind: 'modified', path: 'hz/change.hz' }]
 		);
 		await started;
+		assert.equal(service.hasActiveSynchronization(fixture.repository), true);
+		assert.equal(service.hasActiveSynchronization(join(fixture.root, 'elsewhere')), false);
+		await assert.rejects(
+			service.regenerateMappings(fixture.repository, 'hz', 'hz/change.hz'),
+			/Finish or reject the current synchronization/
+		);
 		await service.rejectAll();
+		assert.equal(service.hasActiveSynchronization(fixture.repository), false);
 		release?.(readyResult());
 		await assert.rejects(pending, /cancelled/);
 		assert.deepEqual(await readdir(fixture.proposals), []);
